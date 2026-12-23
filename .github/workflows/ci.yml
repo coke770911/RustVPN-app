@@ -1,0 +1,90 @@
+# 持續整合：每次推送到 main 或開 PR 時，在三個平台編譯並測試，另外掃描機密。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 同一個分支有新的推送時，取消還在跑的舊工作。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 這個流程只需要讀取原始碼。
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # 專案規定編譯零警告：把警告當成錯誤。
+  # 注意：設定這個環境變數會蓋掉 .cargo/config.toml 的 rustflags（Windows 的靜態連結），
+  # 所以只用在這裡的檢查；發布用的建置在 release.yml，不設這個變數。
+  RUSTFLAGS: -D warnings
+
+jobs:
+  secrets:
+    name: 機密掃描
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 不可出現私有網段位址
+        run: |
+          # 與 CLAUDE.md 的掃描指令相同：範例只能使用保留給文件的位址。
+          if git grep -nIE '\b(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]+\.[0-9]+\b' -- . ':!Cargo.lock'; then
+            echo '::error::發現私有網段位址，請改用 192.0.2.0/24、198.51.100.0/24 或 203.0.113.0/24'
+            exit 1
+          fi
+
+      - name: 不可提交設定檔、金鑰或字型
+        run: |
+          found="$(git ls-files -- 'config.json' '.env' '*.pfx' '*.p12' '*.pem' '*.key' 'assets/fonts/*.ttf' 'dist/*')"
+          if [ -n "$found" ]; then
+            echo "$found"
+            echo '::error::上列檔案不應該進版控'
+            exit 1
+          fi
+
+  test:
+    name: 測試（${{ matrix.os }}）
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # 一個平台失敗時，其他平台照樣跑完，才看得到完整狀況。
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安裝 Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
+
+      - name: 安裝系統套件（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libdbus-1-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+
+      - name: 快取相依套件
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: 檢查格式
+        run: cargo fmt --check
+
+      # 這裡不下載字型：沒有字型時仍可編譯（執行時改用系統字型），測試也不需要它。
+      - name: 編譯
+        run: cargo build --locked --all-targets
+
+      - name: 測試
+        run: cargo test --locked

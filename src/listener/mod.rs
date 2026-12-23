@@ -1,9 +1,11 @@
 //! 可擴充的流量轉發層。
 //!
 //! - 第一階段 `port_forward`：本地 Port → 經 VPN 網卡 → 固定目標。
+//!   目標埠為 21 時改用 `ftp`，另外處理被動模式的資料連線。
 //! - 第二階段 `socks5`：本地 SOCKS5 Proxy，目標由用戶端指定。
 //! - 第三階段 `process`：依應用程式自動分流（預留 `ProcessInterceptor` Trait）。
 
+pub mod ftp;
 pub mod port_forward;
 pub mod process;
 pub mod socks5;
@@ -47,14 +49,27 @@ impl ListenerSet {
                         "[{}] 轉發 {listen_host}:{listen_port} → {target_host}:{target_port}（經 {}）",
                         rule.name, outbound.ip()
                     ));
-                    set.tasks.push(tokio::spawn(port_forward::run(
-                        listener,
-                        target_host.clone(),
-                        *target_port,
-                        outbound.clone(),
-                        shared.clone(),
-                        rule.name.clone(),
-                    )));
+                    // FTP 的資料連線另開埠，需要專用的轉發；其餘一律單純轉發。
+                    let task: JoinHandle<()> = if *target_port == ftp::FTP_PORT {
+                        tokio::spawn(ftp::run(
+                            listener,
+                            target_host.clone(),
+                            *target_port,
+                            outbound.clone(),
+                            shared.clone(),
+                            rule.name.clone(),
+                        ))
+                    } else {
+                        tokio::spawn(port_forward::run(
+                            listener,
+                            target_host.clone(),
+                            *target_port,
+                            outbound.clone(),
+                            shared.clone(),
+                            rule.name.clone(),
+                        ))
+                    };
+                    set.tasks.push(task);
                 }
                 RuleKind::Socks5Proxy {
                     listen_host,

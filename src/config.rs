@@ -8,12 +8,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::listener::ftp::FTP_PORT;
 use crate::platform::ssh::SSH_PORT;
 use crate::platform::web::{HTTPS_PORT, HTTP_PORT};
 use crate::platform::winrm::{WINRM_HTTPS_PORT, WINRM_HTTP_PORT};
 
 /// 設定檔格式版本，未來欄位有破壞性變更時遞增。
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 /// 範例規則的目標主機（保留給文件使用的位址，使用者要改成自己的主機）。
 const EXAMPLE_TARGET: &str = "192.0.2.10";
 
@@ -29,12 +30,13 @@ pub struct AppConfig {
 
 /// 預設附帶的服務範例：（規則名稱、目標埠、建議的本地監聽埠、從哪個設定檔版本開始附帶）。
 /// 本地埠避開瀏覽器封鎖的埠（例如 10080）。
-const SERVICE_EXAMPLES: [(&str, u16, u16, u32); 5] = [
+const SERVICE_EXAMPLES: [(&str, u16, u16, u32); 6] = [
     ("SSH 範例", SSH_PORT, 10022, 2),
     ("HTTP 範例", HTTP_PORT, 18080, 2),
     ("HTTPS 範例", HTTPS_PORT, 18443, 2),
     ("WinRM 範例", WINRM_HTTP_PORT, 15985, 3),
     ("WinRM HTTPS 範例", WINRM_HTTPS_PORT, 15986, 3),
+    ("FTP 範例", FTP_PORT, 10021, 4),
 ];
 
 /// 範例轉發規則：本機 `listen_port` → 經 VPN → `target_host:target_port`。
@@ -307,7 +309,7 @@ impl AppConfig {
 
     /// 把舊版設定檔升級到目前的版本。
     ///
-    /// 補上舊版之後才加入的範例規則（版本 2：SSH、HTTP、HTTPS；版本 3：WinRM）。
+    /// 補上舊版之後才加入的範例規則（版本 2：SSH、HTTP、HTTPS；版本 3：WinRM；版本 4：FTP）。
     /// 已經有相同目標埠的轉發規則就不補；目標主機沿用第一條 port forward 規則的主機，
     /// 讓既有使用者不必重填。每個範例只在跨過它的版本時補一次，之後刪掉不會再長回來。
     fn migrate(&mut self) {
@@ -408,7 +410,7 @@ mod tests {
             ]
         );
         let ids: Vec<u64> = config.rules.iter().map(|rule| rule.id).collect();
-        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -422,8 +424,9 @@ mod tests {
         let mut config: AppConfig = serde_json::from_str(old).expect("舊版設定檔應可解析");
         config.migrate();
         assert_eq!(config.version, CONFIG_VERSION);
-        // 已有 443 的規則，所以補 SSH、HTTP 與兩筆 WinRM
-        assert_eq!(config.rules.len(), 6);
+        // 已有 443 的規則，所以補 SSH、HTTP、兩筆 WinRM 與 FTP
+        assert_eq!(config.rules.len(), 7);
+        assert_eq!(config.rules[6].kind.target_text(), "198.51.100.7:21");
         assert_eq!(config.rules[4].kind.target_text(), "198.51.100.7:5985");
         assert_eq!(
             config.rules[5].kind.listen_endpoint(),
@@ -441,11 +444,11 @@ mod tests {
 
         // 再跑一次不會重複新增
         config.migrate();
-        assert_eq!(config.rules.len(), 6);
+        assert_eq!(config.rules.len(), 7);
     }
 
     #[test]
-    fn migration_from_version_2_only_adds_winrm_and_reads_old_field_name() {
+    fn migration_from_version_2_only_adds_newer_examples_and_reads_old_field_name() {
         // 版本 2 的使用者把 HTTP 範例刪掉了：升級時不可以再補回來。
         let old: &str = r#"{"version":2,"profile":{},"rules":[
             {"id":1,"name":"SSH","enabled":true,"type":"port_forward",
@@ -461,7 +464,12 @@ mod tests {
             .collect();
         assert_eq!(
             targets,
-            ["198.51.100.7:22", "198.51.100.7:5985", "198.51.100.7:5986"]
+            [
+                "198.51.100.7:22",
+                "198.51.100.7:5985",
+                "198.51.100.7:5986",
+                "198.51.100.7:21"
+            ]
         );
         match &config.rules[0].kind {
             RuleKind::PortForward { login_user, .. } => assert_eq!(login_user, "your.account"),
@@ -474,7 +482,7 @@ mod tests {
         let mut config: AppConfig = AppConfig::default();
         config.version = 1;
         config.migrate();
-        assert_eq!(config.rules.len(), 7);
+        assert_eq!(config.rules.len(), 8);
     }
 
     #[test]

@@ -50,6 +50,7 @@ git grep -nIE "\b(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]+\.[0-9]+\b" -- 
 
 - 強型別：變數、參數、回傳值明確標註型別；不使用 `unwrap()`／`expect()` 處理執行期可能發生的錯誤（測試除外）。
 - 錯誤用 `VpnError`（`thiserror`）或 `io::Error`，訊息用繁體中文，要讓使用者看得懂下一步該做什麼。
+- 修改 `.github/workflows/` 時：權限維持最小（預設 `contents: read`），機密只能放在儲存庫的 Secrets，不可寫進流程檔。
 - `unsafe` 區塊必須附 `// SAFETY：` 說明。
 - 表單送出只走單一函式（例如 `submit_connect`），開頭先檢查忙碌狀態以防重複送出；Enter 與按鈕共用同一個旗標。
 - 純邏輯與 I/O 分開（參考 `fortissl/ppp.rs`），讓協定邏輯可以不靠網路測試。
@@ -68,7 +69,7 @@ cargo build
 cargo test
 ```
 
-- 修改後必須 `cargo fmt`、編譯零警告、`cargo test` 全過才算完成。
+- 修改後必須 `cargo fmt`、編譯零警告、`cargo test` 全過才算完成。CI（`.github/workflows/ci.yml`）會在三個平台以 `-D warnings` 再檢查一次。
 - 新增協定處理或狀態機邏輯時要附測試；碰到網路堆疊（`netstack.rs`）要跑過端對端測試。
 - 沒辦法自動驗證的部分（真實 VPN 登入、系統匣點擊、實際斷線重連）要在回報時明講「未驗證」，不可當成已完成。
 - 不要用使用者的帳號密碼自行測試登入；需要實測時請使用者操作並回報 Log。
@@ -80,7 +81,10 @@ cargo test
   `Cargo.toml`、`Cargo.lock`（執行 `cargo check` 即會更新）、`README.md` 的「目前版本」。
 - push 前依序：更新版本號 → 更新文件 → 執行機密掃描 → 提交 → push。
 - 沒有被要求時不要 commit、push 或建立 Release。
-- 發布安裝檔：
+- 發布安裝檔由 GitHub Actions 進行：版本號推送到 `main` 後，推送標籤 `v<版本>`，
+  `.github/workflows/release.yml` 會測試、打包並建立 Release。推送標籤等同發布，同樣要先得到使用者同意。
+- 推送後到 Actions 確認 CI 通過；失敗時要回報並修正，不可當成已完成。
+- 需要在本機打包時（例如測試安裝檔）：
 
 ```powershell
 pwsh -File scripts/build-installer.ps1
@@ -102,4 +106,5 @@ pwsh -File scripts/build-installer.ps1
 | `src/listener/` | port forward、SOCKS5、`ProcessInterceptor` |
 | `src/platform/` | 平台相依：RDP、權限、系統匣 |
 | `installer/`、`scripts/` | 安裝檔腳本、建置與字型下載腳本 |
+| `.github/workflows/` | GitHub Actions：CI 與發布流程 |
 | `docs/` | 操作說明書、架構文件、規劃文件 |

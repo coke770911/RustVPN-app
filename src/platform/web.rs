@@ -8,6 +8,9 @@ pub const HTTP_PORT: u16 = 80;
 /// HTTPS 預設連接埠。
 pub const HTTPS_PORT: u16 = 443;
 
+/// FTP 的網址協定；交給系統的 `ftp://` 處理程式（Windows 為檔案總管）。
+pub const FTP_SCHEME: &str = "ftp";
+
 /// 依目標埠決定網址的協定；不是網頁埠時回傳 `None`。
 pub fn scheme_for(target_port: u16) -> Option<&'static str> {
     match target_port {

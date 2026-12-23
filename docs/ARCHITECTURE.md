@@ -226,8 +226,8 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 
 - `config.json` 位於系統設定目錄下的 `RustVPN/`（Windows 為 `%APPDATA%\RustVPN\`）。
 - 所有結構都有 `#[serde(default)]`，新增欄位不會讓舊設定檔讀取失敗。
-- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
-- 規則表格的按鈕依 port forward 的目標埠決定：22 → `platform::ssh`（開終端機執行 `ssh`，帳號先經字元檢查）、5985／5986 → `platform::winrm`（新開 PowerShell 視窗執行 `Enter-PSSession`，HTTPS 時只略過憑證名稱比對）、80／443 → `platform::web`（預設瀏覽器），其餘 → `platform::rdp`。
+- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM；版本 4：補上 FTP）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
+- 規則表格的按鈕依 port forward 的目標埠決定：22 → `platform::ssh`（開終端機執行 `ssh`，帳號先經字元檢查）、21 → `platform::web`（`ftp://`）、5985／5986 → `platform::winrm`（新開 PowerShell 視窗執行 `Enter-PSSession`，HTTPS 時只略過憑證名稱比對）、80／443 → `platform::web`（預設瀏覽器），其餘 → `platform::rdp`。
 - 規則以 `type` 欄位區分種類（`port_forward`／`socks5_proxy`／`process_rule`）。
 - `vpn_dns` 欄位已預留，尚未使用。
 - 密碼的憑證庫鍵值為服務 `RustVPN`、帳戶 `<帳號>@<伺服器>`。
@@ -252,6 +252,22 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 「結束」則先還原視窗再送 `ViewportCommand::Close`，由 `on_exit` 統一收尾。
 
 其他平台 `Tray::new` 回傳 `None`，最小化維持系統預設行為。程式圖示由 `app_icon_rgba` 以程式產生，視窗與系統匣共用。
+
+### 3.8 FTP 轉發（`listener/ftp.rs`）
+
+目標埠為 21 的 `port_forward` 規則由 `ftp::run` 處理，其餘仍是單純的位元組轉發。
+FTP 被動模式下，伺服器會在控制連線的回覆裡告訴用戶端資料連線要連到哪個位址與埠；
+單純轉發時用戶端會直接去連那個內網位址，連不到也不經過 VPN。所以這個模組逐行讀控制連線：
+
+- 伺服器回覆 `227`（PASV）或 `229`（EPSV）時，在本機開一個臨時監聽埠並把回覆改寫成本機位址；
+  連進來的資料連線經 `Outbound` 轉到「控制連線的目標主機」的該埠。伺服器回覆裡的位址一律不採用，
+  避免被引導去連別的主機。臨時埠只接受來自同一個用戶端位址的一條連線，60 秒沒人連就關閉。
+- 用戶端送出 `PORT`／`EPRT`（主動模式）時直接回覆 502，不送往伺服器。
+- 用戶端送出 `AUTH` 且伺服器回覆 `234` 後，連線已加密，之後改為單純轉發並在 Log 提示。
+
+`OutboundStream` 只提供整條轉發（`relay`）。為了逐行讀寫又不讓轉發層依賴出口的種類，
+控制連線透過一對 loopback 連線轉接（`bridge`）。每條控制連線衍生的工作都放在同一個 `JoinSet`，
+控制連線結束或監聽被中止時一併結束。協定解析是純函式（`parse_passive`、`rewrite_passive`、`classify_command`），可單獨測試。
 
 ## 4. 一條連線的完整路徑
 
@@ -286,6 +302,7 @@ cargo test
 | 範圍 | 測試內容 |
 | --- | --- |
 | `fortissl::ppp` | 框架編解碼；模擬 FortiGate 的 LCP／IPCP 協商直到取得位址；Echo 回覆與 Protocol-Reject |
+| `listener::ftp` | 被動模式回覆的解析與改寫；以假的 FTP 伺服器驗證 PASV／EPSV 資料連線確實經過轉發層、主動模式被拒絕 |
 | `fortissl`（`LatencyJudge`） | 連續超過上限才判定異常；上限為 0 時不判斷 |
 | `fortissl::http` | 表單編碼、Cookie 擷取、指紋解析、chunked 解碼、設定 XML 解析、登入回應摘要 |
 | `fortissl::netstack` | 以另一個 smoltcp 介面當對端，1 MB 資料來回一致並正常關閉；連線被拒 |

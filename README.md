@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.4`
+目前版本：`0.1.5`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -26,6 +26,7 @@
 ```
 RustVPN-app/
 ├─ Cargo.toml
+├─ .github/workflows/        GitHub Actions：ci.yml（測試）、release.yml（打包發布）
 ├─ CLAUDE.md                 專案代理規則
 ├─ LICENSE                   MIT 授權
 ├─ .cargo/config.toml        Windows 靜態連結 C 執行階段
@@ -53,6 +54,7 @@ RustVPN-app/
    ├─ listener/
    │  ├─ mod.rs              ListenerSet、共用 accept 迴圈
    │  ├─ port_forward.rs     第一階段：Local Port Forwarder
+   │  ├─ ftp.rs              FTP 轉發（處理被動模式的資料連線）
    │  ├─ socks5.rs           第二階段：本地 SOCKS5 Proxy
    │  └─ process.rs          第三階段（預留）：ProcessInterceptor Trait
    └─ platform/
@@ -144,6 +146,25 @@ pwsh -File scripts/build-installer.ps1
 產出 `dist/RustVPN-Setup-<版本>.exe`，版本號取自 `Cargo.toml`。預設為「只為目前使用者安裝」，不需要系統管理員權限。
 腳本會先執行 `cargo build --release` 再打包。安裝檔沒有數位簽章。
 
+### 自動化（GitHub Actions）
+
+| 流程 | 觸發時機 | 做什麼 |
+| --- | --- | --- |
+| [CI](.github/workflows/ci.yml) | 推送到 `main`、開 PR | 在 Windows、Linux、macOS 檢查格式、編譯（警告視為錯誤）、跑測試；另外掃描私有網段位址與不該進版控的檔案 |
+| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 在 Windows 跑測試、下載字型、打包安裝檔，建立 GitHub Release 並附上安裝檔與 SHA-256 |
+
+發布新版本不需要在自己的電腦打包。把 `Cargo.toml` 的版本號改好並推送到 `main` 之後，推送對應的標籤即可：
+
+```powershell
+git tag v0.1.5
+```
+
+```powershell
+git push origin v0.1.5
+```
+
+標籤必須和 `Cargo.toml` 的版本一致，否則流程會中止。執行結果在儲存庫的 **Actions** 分頁。
+
 ### 測試
 
 ```powershell
@@ -197,7 +218,7 @@ cargo build --release --features uac-manifest
 
 | 類型 | 說明 |
 | --- | --- |
-| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。每列的按鈕依目標埠而定：22 為「啟動 SSH」、5985／5986 為「啟動 WinRM」、80／443 為「開啟網頁」，其餘為「啟動 RDP」。 |
+| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。每列的按鈕依目標埠而定：22 為「啟動 SSH」、5985／5986 為「啟動 WinRM」、21 為「開啟 FTP」、80／443 為「開啟網頁」，其餘為「啟動 RDP」。目標埠為 21 時會另外處理 FTP 被動模式的資料連線。 |
 | `socks5_proxy` | 本地 SOCKS5（無認證、CONNECT、IPv4／網域名稱），例如 `127.0.0.1:1080`；連進來的流量一律從 VPN 網卡送出。 |
 | `process_rule` | **預留**：只保存設定，尚未生效。待實作 `ProcessInterceptor`（WinDivert / ProxiFyre 等）。 |
 
@@ -213,9 +234,10 @@ cargo build --release --features uac-manifest
 | HTTPS 範例 | `127.0.0.1:18443` | 443 |
 | WinRM 範例 | `127.0.0.1:15985` | 5985 |
 | WinRM HTTPS 範例 | `127.0.0.1:15986` | 5986 |
+| FTP 範例 | `127.0.0.1:10021` | 21 |
 | 本地 SOCKS5 | `127.0.0.1:1080` | 由用戶端指定 |
 
-從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM 範例會自動補上，目標主機沿用你第一筆轉發規則的主機。
+從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM／FTP 範例會自動補上，目標主機沿用你第一筆轉發規則的主機。
 
 RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`），不是直接連目標主機。
 
@@ -237,7 +259,7 @@ curl.exe --socks5 127.0.0.1:1080 https://api.ipify.org
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "profile": {
     "server_host": "vpn.example.com",
     "server_port": 443,
@@ -253,9 +275,9 @@ curl.exe --socks5 127.0.0.1:1080 https://api.ipify.org
     { "id": 2, "name": "SSH 範例", "enabled": true, "type": "port_forward",
       "listen_host": "127.0.0.1", "listen_port": 10022,
       "target_host": "192.0.2.10", "target_port": 22, "login_user": "your.account" },
-    { "id": 7, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",
+    { "id": 8, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",
       "listen_host": "127.0.0.1", "listen_port": 1080 },
-    { "id": 8, "name": "mstsc", "enabled": false, "type": "process_rule",
+    { "id": 9, "name": "mstsc", "enabled": false, "type": "process_rule",
       "matcher": { "by": "exe_name", "value": "mstsc.exe" }, "action": "via_vpn" }
   ],
   "vpn_dns": null
@@ -280,6 +302,7 @@ curl.exe --socks5 127.0.0.1:1080 https://api.ipify.org
   `IP_BOUND_IF`（macOS）把 Socket 綁到 VPN 介面。但搭配 `--no-routes` 時，VPN 介面上除了對端位址外沒有其他路由，
   目標網段若不可達，需自行在**該介面**加上專屬路由（不是預設路由），例如 `ip route add 192.0.2.0/24 dev ppp0`。
 - **rasdial**：只能從命令列參數接收密碼，連線瞬間同機其他程序可看到參數。
+- **FTP 轉發**：只支援被動模式（PASV／EPSV）的未加密 FTP；主動模式會被拒絕，FTPS（FTP over TLS）的資料連線無法處理，請改用 SOCKS5。
 - **SOCKS5**：不支援認證、UDP ASSOCIATE、BIND 與 IPv6 目標；請只監聽 `127.0.0.1`。
 - 僅處理 IPv4 與 TCP。
 

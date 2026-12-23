@@ -9,6 +9,7 @@ use crate::config::{
     AppConfig, BackendKind, ProcessAction, ProcessMatch, Rule, RuleKind, VpnProfile,
 };
 use crate::credentials;
+use crate::listener::ftp::FTP_PORT;
 use crate::platform::tray::Tray;
 use crate::platform::{privilege, rdp, ssh, web, winrm};
 use crate::runtime::{BackendHandle, UiCommand};
@@ -700,6 +701,14 @@ impl VpnApp {
                                                 use_tls,
                                             ));
                                         }
+                                    } else if *target_port == FTP_PORT {
+                                        if ui.button("開啟 FTP").clicked() {
+                                            action = Some(RuleAction::OpenWeb(
+                                                web::FTP_SCHEME,
+                                                host.clone(),
+                                                *port,
+                                            ));
+                                        }
                                     } else if let Some(scheme) = web::scheme_for(*target_port) {
                                         if ui.button("開啟網頁").clicked() {
                                             action = Some(RuleAction::OpenWeb(
@@ -768,7 +777,7 @@ impl VpnApp {
                 match web::open_local(scheme, &host, port) {
                     Ok(url) => {
                         self.notice = None;
-                        self.shared.info(format!("已用瀏覽器開啟 {url}"));
+                        self.shared.info(format!("已開啟 {url}"));
                     }
                     Err(err) => self.notice = Some(err),
                 }
