@@ -1,0 +1,57 @@
+[package]
+name = "rustvpn-app"
+version = "0.1.1"
+edition = "2021"
+description = "跨平台應用程式層級分離通道（Application-Level Split Tunneling）VPN 客戶端"
+build = "build.rs"
+
+[features]
+default = []
+# 啟用後，build.rs 會在 Windows 執行檔內嵌「requireAdministrator」UAC Manifest。
+# 用法：cargo build --release --features uac-manifest
+uac-manifest = ["dep:embed-manifest"]
+
+[dependencies]
+# GUI（eframe 內含 egui，使用 eframe::egui 即可）
+eframe = "0.31"
+
+# 非同步網路
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "process"] }
+async-trait = "0.1"
+
+# 對外 Socket 綁定 VPN 網卡（"all" 功能才有 bind_device / bind_device_by_index_v4）
+socket2 = { version = "0.5", features = ["all"] }
+# 跨平台網路介面列舉
+if-addrs = "0.13"
+
+# 系統憑證庫：Windows Credential Manager / macOS Keychain / Linux Secret Service
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+
+# 設定檔
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+
+# 記錄與錯誤
+tracing = "0.1"
+tracing-subscriber = "0.3"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp"] }
+tokio-native-tls = "0.3.1"
+native-tls = "0.2.18"
+sha2 = "0.11.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+embed-manifest = { version = "1", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

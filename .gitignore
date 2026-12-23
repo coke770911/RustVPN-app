@@ -1,0 +1,7 @@
+/target
+# 使用者本機設定（實際存放於系統設定目錄，這裡防止誤放到專案內）
+config.json
+*.log
+.env
+# 字型檔請自行下載（見 assets/fonts/README.md），不納入版控
+/assets/fonts/*.ttf
