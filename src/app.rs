@@ -9,6 +9,7 @@ use crate::config::{
     AppConfig, BackendKind, ProcessAction, ProcessMatch, Rule, RuleKind, VpnProfile,
 };
 use crate::credentials;
+use crate::platform::tray::Tray;
 use crate::platform::{privilege, rdp};
 use crate::runtime::{BackendHandle, UiCommand};
 use crate::state::{ConnStatus, ListenerStatus, LogLevel, Shared, SharedHandle};
@@ -240,6 +241,8 @@ pub struct VpnApp {
     draft: Option<RuleDraft>,
     /// 規則頁籤的提示／錯誤訊息。
     notice: Option<String>,
+    /// 系統匣圖示（僅 Windows；建立失敗或其他平台為 `None`）。
+    tray: Option<Tray>,
 }
 
 impl VpnApp {
@@ -273,6 +276,7 @@ impl VpnApp {
         }
 
         let backend: BackendHandle = BackendHandle::spawn(shared.clone(), config.rules.clone())?;
+        let tray: Option<Tray> = Tray::new(cc, backend.sender());
         Ok(Self {
             shared,
             backend,
@@ -283,6 +287,7 @@ impl VpnApp {
             elevated: privilege::is_elevated(),
             draft: None,
             notice: None,
+            tray,
         })
     }
 
@@ -836,6 +841,14 @@ fn status_light(ui: &mut egui::Ui, color: egui::Color32) {
 
 impl eframe::App for VpnApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 最小化時縮到系統匣：隱藏視窗（工作列按鈕一併消失），VPN 與轉發在背景繼續運作。
+        // 之後由系統匣圖示的事件處理函式負責還原視窗。
+        if let Some(tray) = &self.tray {
+            if ctx.input(|input| input.viewport().minimized) == Some(true) {
+                tray.hide_window();
+            }
+        }
+
         // 每一幀先取一份快照，之後的繪製不再持有狀態鎖。
         let (status, listeners): (ConnStatus, HashMap<u64, ListenerStatus>) = {
             let state = self.shared.lock();

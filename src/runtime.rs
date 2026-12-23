@@ -48,6 +48,11 @@ impl BackendHandle {
         })
     }
 
+    /// 指令通道的另一個送端（給系統匣選單這類 UI 以外的來源使用）。
+    pub fn sender(&self) -> UnboundedSender<UiCommand> {
+        self.tx.clone()
+    }
+
     pub fn send(&self, command: UiCommand) {
         // 背景執行緒已結束時送不出去，此時沒有可處理的對象，忽略即可。
         let _ = self.tx.send(command);

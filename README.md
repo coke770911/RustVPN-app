@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.1`
+目前版本：`0.1.2`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -14,14 +14,25 @@
   **不建立虛擬網卡、不需要系統管理員權限、路由表一筆都不會變。**
 - **綁定既有的 VPN 網卡**：對外 TCP Socket 在 `connect()` 之前先 `bind()` 到 VPN 虛擬網卡的 IPv4，封包就只從 VPN 介面送出。
 
+## 文件
+
+- [操作說明書](docs/USER_GUIDE.md)：安裝、連線、設定規則、疑難排解
+- [架構文件](docs/ARCHITECTURE.md)：模組分工、執行緒模型、內建 FortiGate 後端的運作方式
+
 ## 目錄結構
 
 ```
 RustVPN-app/
 ├─ Cargo.toml
+├─ LICENSE                   MIT 授權
+├─ .cargo/config.toml        Windows 靜態連結 C 執行階段
+├─ docs/                     操作說明書、架構文件
+├─ installer/rustvpn.iss     Inno Setup 安裝檔腳本
 ├─ build.rs                  字型偵測（cfg embedded_font）＋ Windows UAC Manifest（預留）
 ├─ assets/fonts/             放 Static 版 NotoSansTC-Regular.ttf
-├─ scripts/fetch-font.ps1    自動下載字型
+├─ scripts/
+│  ├─ fetch-font.ps1         自動下載字型
+│  └─ build-installer.ps1    建置 Windows 安裝檔
 └─ src/
    ├─ main.rs                進入點、eframe 視窗設定
    ├─ app.rs                 egui 介面、setup_custom_fonts
@@ -44,7 +55,8 @@ RustVPN-app/
    └─ platform/
       ├─ mod.rs              隱藏主控台視窗的 Command（CREATE_NO_WINDOW）
       ├─ privilege.rs        Administrator / root 權限判斷
-      └─ rdp.rs              一鍵啟動 RDP（mstsc / Windows App / xfreerdp…）
+      ├─ rdp.rs              一鍵啟動 RDP（mstsc / Windows App / xfreerdp…）
+      └─ tray.rs             系統匣圖示（Windows：最小化時縮到系統匣）
 ```
 
 ## 建置
@@ -62,6 +74,17 @@ cargo run --release
 ```
 
 Linux 需要的系統套件（Debian / Ubuntu）：`libdbus-1-dev pkg-config`（keyring 的 Secret Service）以及 eframe 所需的 `libxkbcommon-dev libwayland-dev libgl1-mesa-dev`。
+
+### 製作 Windows 安裝檔
+
+需要 [Inno Setup 6](https://jrsoftware.org/isinfo.php)（`winget install JRSoftware.InnoSetup`）：
+
+```powershell
+pwsh -File scripts/build-installer.ps1
+```
+
+產出 `dist/RustVPN-Setup-<版本>.exe`，版本號取自 `Cargo.toml`。預設為「只為目前使用者安裝」，不需要系統管理員權限。
+執行檔靜態連結 C 執行階段，目標電腦不需要另外安裝 VC++ 可轉散發套件。安裝檔沒有數位簽章。
 
 ### 測試
 
@@ -104,6 +127,7 @@ cargo build --release --features uac-manifest
 - **VPN 網卡提示**（其他後端）：留空時自動偵測（連線後新出現的介面，或名稱含 `ppp` / `tun` / `forti` / `vpn` 等）。
   偵測不到時填網卡名稱的一部分或 IP 前綴（例如 `10.212.`）。
 - **記住密碼**：存入 Windows Credential Manager / macOS Keychain / Linux Secret Service，**不會寫入 `config.json`**。
+- **最小化縮到系統匣**（Windows）：按最小化後視窗收到系統匣，VPN 在背景繼續運作；左鍵點圖示還原，右鍵選單可中斷連線或結束。
 - 視窗關閉或按「中斷連線」時，會終止底層 VPN 子程序並釋放所有監聽中的 Socket。
 - 背景每 5 秒檢查一次連線，VPN 網卡消失或通道中斷就自動停止所有轉發。內建後端每 10 秒送一次保活封包，45 秒沒有回應視為斷線。
 
@@ -179,3 +203,10 @@ RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`
 - **rasdial**：只能從命令列參數接收密碼，連線瞬間同機其他程序可看到參數。
 - **SOCKS5**：不支援認證、UDP ASSOCIATE、BIND 與 IPv6 目標；請只監聽 `127.0.0.1`。
 - 僅處理 IPv4 與 TCP。
+
+## 授權
+
+本專案以 [MIT 授權](LICENSE) 釋出。
+
+內嵌的 Noto Sans TC 字型由 Google 以 SIL Open Font License 1.1 釋出，字型檔不包含在本儲存庫內；
+散布內嵌了該字型的執行檔或安裝檔時，請一併遵守其授權條款。

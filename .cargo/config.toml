@@ -1,0 +1,7 @@
+# Windows：靜態連結 C 執行階段（CRT）。
+# 這樣執行檔不依賴 vcruntime140.dll，安裝到沒有 VC++ 可轉散發套件的電腦也能直接執行。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

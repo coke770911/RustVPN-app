@@ -2,6 +2,7 @@
 
 pub mod privilege;
 pub mod rdp;
+pub mod tray;
 
 /// Windows `CREATE_NO_WINDOW`：搭配 `#![windows_subsystem = "windows"]` 時，
 /// 呼叫主控台程式不加這個旗標會閃出黑色 CMD 視窗。
