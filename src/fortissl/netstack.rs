@@ -23,6 +23,7 @@ use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::{mpsc, oneshot, Notify};
 
 use super::ppp::MRU;
+use crate::state::Traffic;
 
 const SOCKET_BUFFER: usize = 128 * 1024;
 const CHUNK: usize = 16 * 1024;
@@ -41,7 +42,7 @@ pub struct VirtualStream {
 
 impl VirtualStream {
     /// 在本機 TCP 連線與虛擬連線之間雙向轉發，直到兩個方向都結束。
-    pub async fn relay(self, mut inbound: TcpStream) -> io::Result<()> {
+    pub async fn relay(self, mut inbound: TcpStream, traffic: &Traffic) -> io::Result<()> {
         let Self {
             to_stack,
             mut from_stack,
@@ -56,6 +57,7 @@ impl VirtualStream {
                 if count == 0 || to_stack.send(buffer[..count].to_vec()).await.is_err() {
                     break;
                 }
+                traffic.add_up(count);
                 wake.notify_one();
             }
             // 丟棄送端 = 告知堆疊「本機已送完」，堆疊會對遠端送出 FIN。
@@ -66,6 +68,7 @@ impl VirtualStream {
         let download = async {
             while let Some(data) = from_stack.recv().await {
                 writer.write_all(&data).await?;
+                traffic.add_down(data.len());
                 // 通道騰出空位，請堆疊繼續從 Socket 取資料。
                 wake.notify_one();
             }
@@ -552,7 +555,7 @@ mod tests {
                 .connect(SocketAddrV4::new(SERVER_IP, ECHO_PORT))
                 .await
                 .unwrap();
-            stream.relay(inbound).await
+            stream.relay(inbound, &Traffic::default()).await
         });
 
         let client: TcpStream = TcpStream::connect(address).await.unwrap();

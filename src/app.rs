@@ -13,7 +13,7 @@ use crate::listener::ftp::FTP_PORT;
 use crate::platform::tray::Tray;
 use crate::platform::{privilege, rdp, ssh, web, winrm};
 use crate::runtime::{BackendHandle, UiCommand};
-use crate::state::{ConnStatus, ListenerStatus, LogLevel, Shared, SharedHandle};
+use crate::state::{format_mb, ConnStatus, ListenerStatus, LogLevel, Shared, SharedHandle};
 use crate::vpn_manager::ConnectRequest;
 
 const CJK_FONT: &str = "noto_sans_tc";
@@ -622,11 +622,23 @@ impl VpnApp {
     // 分流規則頁籤
     // -----------------------------------------------------------------------
 
-    fn ui_rules(&mut self, ui: &mut egui::Ui, listeners: &HashMap<u64, ListenerStatus>) {
+    fn ui_rules(
+        &mut self,
+        ui: &mut egui::Ui,
+        listeners: &HashMap<u64, ListenerStatus>,
+        traffic: &HashMap<u64, (u64, u64)>,
+    ) {
         ui.horizontal(|ui| {
             if ui.button("＋ 新增規則").clicked() {
                 self.draft = Some(RuleDraft::new());
                 self.notice = None;
+            }
+            if ui
+                .button("流量歸零")
+                .on_hover_text("把所有規則的流量統計歸零")
+                .clicked()
+            {
+                self.shared.reset_traffic();
             }
             ui.weak("目標建議填 IP：網域名稱由系統 DNS（ISP）解析，內網名稱可能解析失敗。");
         });
@@ -640,12 +652,20 @@ impl VpnApp {
             .id_salt("rules_scroll")
             .show(ui, |ui| {
                 egui::Grid::new("rules_table")
-                    .num_columns(7)
+                    .num_columns(8)
                     .striped(true)
                     .spacing([14.0, 8.0])
                     .show(ui, |ui| {
-                        for header in ["啟用", "名稱", "類型", "本地監聽", "目標", "狀態", "操作"]
-                        {
+                        for header in [
+                            "啟用",
+                            "名稱",
+                            "類型",
+                            "本地監聽",
+                            "目標",
+                            "狀態",
+                            "流量",
+                            "操作",
+                        ] {
                             ui.strong(header);
                         }
                         ui.end_row();
@@ -673,6 +693,18 @@ impl VpnApp {
                                     ui.colored_label(COLOR_ERROR, "失敗").on_hover_text(reason)
                                 }
                                 None => ui.colored_label(COLOR_IDLE, "未啟動"),
+                            };
+                            match traffic.get(&rule.id) {
+                                Some((up, down)) => ui
+                                    .monospace(format!(
+                                        "↑ {}　↓ {}",
+                                        format_mb(*up),
+                                        format_mb(*down)
+                                    ))
+                                    .on_hover_text(
+                                        "上傳（本機 → VPN）與下載（VPN → 本機），程式開啟後累計",
+                                    ),
+                                None => ui.label("—"),
                             };
                             ui.horizontal(|ui| {
                                 if let (
@@ -995,6 +1027,16 @@ impl eframe::App for VpnApp {
                 state.latency_ms,
             )
         };
+        let traffic: HashMap<u64, (u64, u64)> = self.shared.traffic_snapshot();
+        let (total_up, total_down): (u64, u64) = traffic
+            .values()
+            .fold((0, 0), |(up, down), (rule_up, rule_down)| {
+                (up + rule_up, down + rule_down)
+            });
+        // 流量數字是背景持續累加的，連線中每秒重繪一次才看得到變化。
+        if matches!(status, ConnStatus::Connected { .. }) {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
 
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
             ui.add_space(4.0);
@@ -1050,6 +1092,12 @@ impl eframe::App for VpnApp {
                         ui.colored_label(color, format!("延遲 {latency} ms"))
                             .on_hover_text("VPN 通道的來回延遲，每 5 秒量測一次");
                     }
+                    ui.label(format!(
+                        "流量 ↑ {}　↓ {}",
+                        format_mb(total_up),
+                        format_mb(total_down)
+                    ))
+                    .on_hover_text("所有規則經 VPN 的上傳與下載總量，程式開啟後累計");
                 }
                 ConnStatus::Failed(reason) => {
                     status_light(ui, COLOR_ERROR);
@@ -1061,7 +1109,7 @@ impl eframe::App for VpnApp {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Connect => self.ui_connect(ui, &status),
-            Tab::Rules => self.ui_rules(ui, &listeners),
+            Tab::Rules => self.ui_rules(ui, &listeners, &traffic),
         });
     }
 

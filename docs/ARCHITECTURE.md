@@ -269,6 +269,16 @@ FTP 被動模式下，伺服器會在控制連線的回覆裡告訴用戶端資�
 控制連線透過一對 loopback 連線轉接（`bridge`）。每條控制連線衍生的工作都放在同一個 `JoinSet`，
 控制連線結束或監聽被中止時一併結束。協定解析是純函式（`parse_passive`、`rewrite_passive`、`classify_command`），可單獨測試。
 
+### 3.9 流量統計（`state::Traffic`）
+
+每條規則有一個 `Traffic`（兩個 `AtomicU64`：上傳與下載位元組數），存在 `AppState::traffic`。
+`ListenerSet::start` 以 `Shared::traffic_for(rule.id)` 取得計數器並交給監聽工作；
+`OutboundStream::relay` 在每次寫出資料後累加，所以實體網卡與內建通道兩種出口都會計入，FTP 的控制連線與資料連線也是。
+
+- 轉發工作只做原子加法，不需要取得狀態鎖；UI 每一幀以 `traffic_snapshot()` 讀取，連線中每秒要求重繪一次。
+- 計數器以規則 id 為鍵並在重新連線時沿用，所以斷線重連不會歸零；`reset_traffic()` 只把數值清為 0，進行中的連線繼續累計。
+- 目前只存在記憶體，關閉程式即消失。
+
 ## 4. 一條連線的完整路徑
 
 以 RDP 為例（內建後端）：

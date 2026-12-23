@@ -11,6 +11,7 @@ use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use tokio::net::{TcpSocket, TcpStream};
 
 use crate::fortissl::netstack::{NetstackHandle, VirtualStream};
+use crate::state::Traffic;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -215,15 +216,42 @@ pub enum OutboundStream {
 
 impl OutboundStream {
     /// 與本機進來的連線雙向轉發，直到任一方關閉。
-    pub async fn relay(self, mut inbound: TcpStream) -> io::Result<()> {
+    /// 經過的位元組數會累加到 `traffic`（上傳＝本機 → VPN，下載＝VPN → 本機）。
+    pub async fn relay(self, mut inbound: TcpStream, traffic: &Traffic) -> io::Result<()> {
         inbound.set_nodelay(true)?;
         match self {
             Self::Socket(mut outbound) => {
-                tokio::io::copy_bidirectional(&mut inbound, &mut outbound)
-                    .await
-                    .map(|_| ())
+                let (mut local_read, mut local_write) = inbound.split();
+                let (mut remote_read, mut remote_write) = outbound.split();
+                let upload = copy_counted(&mut local_read, &mut remote_write, |count| {
+                    traffic.add_up(count)
+                });
+                let download = copy_counted(&mut remote_read, &mut local_write, |count| {
+                    traffic.add_down(count)
+                });
+                tokio::try_join!(upload, download).map(|_| ())
             }
-            Self::Virtual(stream) => stream.relay(inbound).await,
+            Self::Virtual(stream) => stream.relay(inbound, traffic).await,
         }
     }
+}
+
+/// 單向複製直到來源結束，每寫出一段就回報位元組數；結束時關閉寫入端，把「已送完」傳給對方。
+async fn copy_counted<R, W>(reader: &mut R, writer: &mut W, count: impl Fn(usize)) -> io::Result<()>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buffer: Vec<u8> = vec![0; 16 * 1024];
+    loop {
+        let read: usize = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..read]).await?;
+        count(read);
+    }
+    writer.shutdown().await
 }

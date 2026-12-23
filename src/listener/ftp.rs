@@ -23,7 +23,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 
 use crate::interface_proxy::{resolve_ipv4, Outbound, OutboundStream};
-use crate::state::SharedHandle;
+use std::sync::Arc;
+
+use crate::state::{SharedHandle, Traffic};
 
 /// FTP 控制連線的預設連接埠；目標是這個埠的 port forward 規則會改用本模組。
 pub const FTP_PORT: u16 = 21;
@@ -44,6 +46,7 @@ pub async fn run(
     outbound: Outbound,
     shared: SharedHandle,
     label: String,
+    traffic: Arc<Traffic>,
 ) {
     let log: SharedHandle = shared.clone();
     let tag: String = label.clone();
@@ -52,9 +55,10 @@ pub async fn run(
         let outbound: Outbound = outbound.clone();
         let log: SharedHandle = log.clone();
         let tag: String = tag.clone();
+        let traffic: Arc<Traffic> = Arc::clone(&traffic);
         async move {
             let dest: SocketAddrV4 = resolve_ipv4(&target_host, target_port).await?;
-            session(inbound, peer, dest, outbound, log, tag).await
+            session(inbound, peer, dest, outbound, log, tag, traffic).await
         }
     })
     .await;
@@ -170,6 +174,7 @@ async fn session(
     outbound: Outbound,
     log: SharedHandle,
     tag: String,
+    traffic: Arc<Traffic>,
 ) -> io::Result<()> {
     let IpAddr::V4(local_ip) = inbound.local_addr()?.ip() else {
         return Err(io::Error::new(
@@ -187,7 +192,7 @@ async fn session(
 
     // 這條連線衍生的所有工作（控制連線的橋接、各條資料連線）；本函式結束或被中止時一併結束。
     let mut tasks: JoinSet<()> = JoinSet::new();
-    let server: TcpStream = bridge(upstream, &mut tasks).await?;
+    let server: TcpStream = bridge(upstream, &mut tasks, Arc::clone(&traffic)).await?;
 
     let (mut client_read, mut client_write) = inbound.into_split();
     let (mut server_read, mut server_write) = server.into_split();
@@ -253,7 +258,7 @@ async fn session(
                             let (Passive::Pasv(port) | Passive::Epsv(port)) = kind;
                             let data_dest: SocketAddrV4 = SocketAddrV4::new(*dest.ip(), port);
                             let local_port: u16 =
-                                open_data_channel(local_ip, peer.ip(), data_dest, &outbound, &mut tasks)
+                                open_data_channel(local_ip, peer.ip(), data_dest, &outbound, &mut tasks, Arc::clone(&traffic))
                                     .await?;
                             rewrite_passive(kind, local_ip, local_port)
                         }
@@ -285,7 +290,11 @@ async fn flush(writer: &mut OwnedWriteHalf, data: Vec<u8>) -> io::Result<()> {
 ///
 /// `OutboundStream` 只提供整條轉發（`relay`），這裡用一對 loopback 連線當轉接頭，
 /// 轉發層就不需要知道出口是實體網卡還是內建通道。
-async fn bridge(upstream: OutboundStream, tasks: &mut JoinSet<()>) -> io::Result<TcpStream> {
+async fn bridge(
+    upstream: OutboundStream,
+    tasks: &mut JoinSet<()>,
+    traffic: Arc<Traffic>,
+) -> io::Result<TcpStream> {
     let listener: TcpListener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let near: TcpStream = TcpStream::connect(listener.local_addr()?).await?;
     let (far, far_peer) = listener.accept().await?;
@@ -295,7 +304,7 @@ async fn bridge(upstream: OutboundStream, tasks: &mut JoinSet<()>) -> io::Result
     }
     near.set_nodelay(true)?;
     tasks.spawn(async move {
-        let _ = upstream.relay(far).await;
+        let _ = upstream.relay(far, &traffic).await;
     });
     Ok(near)
 }
@@ -307,6 +316,7 @@ async fn open_data_channel(
     dest: SocketAddrV4,
     outbound: &Outbound,
     tasks: &mut JoinSet<()>,
+    traffic: Arc<Traffic>,
 ) -> io::Result<u16> {
     let listener: TcpListener = TcpListener::bind((local_ip, 0)).await?;
     let port: u16 = listener.local_addr()?.port();
@@ -324,7 +334,7 @@ async fn open_data_channel(
             return;
         };
         if let Ok(upstream) = outbound.connect(dest).await {
-            let _ = upstream.relay(stream).await;
+            let _ = upstream.relay(stream, &traffic).await;
         }
     });
     Ok(port)
@@ -438,6 +448,7 @@ mod tests {
             ip: Ipv4Addr::LOCALHOST,
             index: None,
         });
+        let traffic: Arc<Traffic> = Arc::new(Traffic::default());
         tokio::spawn(run(
             listener,
             "127.0.0.1".to_owned(),
@@ -445,6 +456,7 @@ mod tests {
             outbound,
             shared,
             "test".to_owned(),
+            Arc::clone(&traffic),
         ));
 
         let control: TcpStream = TcpStream::connect(local).await.unwrap();
@@ -478,5 +490,10 @@ mod tests {
             data.read_to_end(&mut received).await.unwrap();
             assert_eq!(received, b"DATA");
         }
+
+        // 控制連線與兩條資料連線的位元組都要計入流量（下載至少包含兩次 "DATA"）。
+        let (up, down): (u64, u64) = traffic.snapshot();
+        assert!(up >= 12, "上傳應包含 PASV 與 EPSV 指令：{up}");
+        assert!(down >= 8, "下載應包含兩條資料連線：{down}");
     }
 }

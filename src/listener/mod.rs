@@ -14,12 +14,14 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 
+use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
+
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::config::{Rule, RuleKind};
 use crate::interface_proxy::Outbound;
-use crate::state::{ListenerStatus, SharedHandle};
+use crate::state::{ListenerStatus, SharedHandle, Traffic};
 
 /// 目前執行中的所有監聽工作。
 #[derive(Default)]
@@ -34,6 +36,8 @@ impl ListenerSet {
         shared.clear_listeners();
 
         for rule in rules.iter().filter(|rule| rule.enabled) {
+            // 每條規則一個流量計數器；重新連線或重啟監聽時沿用同一個，累計值不會歸零。
+            let traffic: Arc<Traffic> = shared.traffic_for(rule.id);
             match &rule.kind {
                 RuleKind::PortForward {
                     listen_host,
@@ -58,6 +62,7 @@ impl ListenerSet {
                             outbound.clone(),
                             shared.clone(),
                             rule.name.clone(),
+                            traffic,
                         ))
                     } else {
                         tokio::spawn(port_forward::run(
@@ -67,6 +72,7 @@ impl ListenerSet {
                             outbound.clone(),
                             shared.clone(),
                             rule.name.clone(),
+                            traffic,
                         ))
                     };
                     set.tasks.push(task);
@@ -88,6 +94,7 @@ impl ListenerSet {
                         outbound.clone(),
                         shared.clone(),
                         rule.name.clone(),
+                        traffic,
                     )));
                 }
                 RuleKind::ProcessRule { .. } => {
@@ -214,6 +221,7 @@ mod tests {
         let shared: SharedHandle = Shared::new(eframe::egui::Context::default());
         let listener: TcpListener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local: SocketAddr = listener.local_addr().unwrap();
+        let traffic: Arc<Traffic> = Arc::new(Traffic::default());
         let task = tokio::spawn(port_forward::run(
             listener,
             "127.0.0.1".to_owned(),
@@ -221,10 +229,13 @@ mod tests {
             loopback(),
             shared,
             "test".to_owned(),
+            Arc::clone(&traffic),
         ));
 
         let mut client: TcpStream = TcpStream::connect(local).await.unwrap();
         assert_echo(&mut client).await;
+        // "hello vpn" 來回各 9 個位元組。
+        assert_eq!(traffic.snapshot(), (9, 9));
 
         // 中止監聽工作後，Port 必須立即釋放（可重新綁定）。
         task.abort();
@@ -238,7 +249,13 @@ mod tests {
         let shared: SharedHandle = Shared::new(eframe::egui::Context::default());
         let listener: TcpListener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy: SocketAddr = listener.local_addr().unwrap();
-        tokio::spawn(socks5::run(listener, loopback(), shared, "test".to_owned()));
+        tokio::spawn(socks5::run(
+            listener,
+            loopback(),
+            shared,
+            "test".to_owned(),
+            Arc::new(Traffic::default()),
+        ));
 
         let port: [u8; 2] = echo.port().to_be_bytes();
         let ipv4_request: Vec<u8> = vec![5, 1, 0, 1, 127, 0, 0, 1, port[0], port[1]];
@@ -266,7 +283,13 @@ mod tests {
         let shared: SharedHandle = Shared::new(eframe::egui::Context::default());
         let listener: TcpListener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy: SocketAddr = listener.local_addr().unwrap();
-        tokio::spawn(socks5::run(listener, loopback(), shared, "test".to_owned()));
+        tokio::spawn(socks5::run(
+            listener,
+            loopback(),
+            shared,
+            "test".to_owned(),
+            Arc::new(Traffic::default()),
+        ));
 
         let mut client: TcpStream = TcpStream::connect(proxy).await.unwrap();
         client.write_all(&[5, 1, 0]).await.unwrap();

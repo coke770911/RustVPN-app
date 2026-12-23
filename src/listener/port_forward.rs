@@ -6,7 +6,9 @@ use std::net::SocketAddrV4;
 use tokio::net::TcpListener;
 
 use crate::interface_proxy::{resolve_ipv4, Outbound, OutboundStream};
-use crate::state::SharedHandle;
+use std::sync::Arc;
+
+use crate::state::{SharedHandle, Traffic};
 
 pub async fn run(
     listener: TcpListener,
@@ -15,6 +17,7 @@ pub async fn run(
     outbound: Outbound,
     shared: SharedHandle,
     label: String,
+    traffic: Arc<Traffic>,
 ) {
     let log: SharedHandle = shared.clone();
     let tag: String = label.clone();
@@ -23,6 +26,7 @@ pub async fn run(
         let outbound: Outbound = outbound.clone();
         let log: SharedHandle = log.clone();
         let tag: String = tag.clone();
+        let traffic: Arc<Traffic> = Arc::clone(&traffic);
         async move {
             let dest: SocketAddrV4 = resolve_ipv4(&target_host, target_port).await?;
             let stream: OutboundStream = outbound.connect(dest).await.map_err(|err| {
@@ -30,7 +34,7 @@ pub async fn run(
             })?;
             log.info(format!("[{tag}] {peer} ⇄ {dest}"));
             // 連線被對方重設屬於正常結束方式，不當成錯誤回報。
-            let _ = stream.relay(inbound).await;
+            let _ = stream.relay(inbound, &traffic).await;
             Ok(())
         }
     })

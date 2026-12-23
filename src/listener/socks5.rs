@@ -5,13 +5,14 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::interface_proxy::{resolve_ipv4, Outbound, OutboundStream};
-use crate::state::SharedHandle;
+use crate::state::{SharedHandle, Traffic};
 
 const VERSION: u8 = 0x05;
 const METHOD_NO_AUTH: u8 = 0x00;
@@ -28,21 +29,28 @@ const REPLY_ATYP_NOT_SUPPORTED: u8 = 0x08;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub async fn run(listener: TcpListener, outbound: Outbound, shared: SharedHandle, label: String) {
+pub async fn run(
+    listener: TcpListener,
+    outbound: Outbound,
+    shared: SharedHandle,
+    label: String,
+    traffic: Arc<Traffic>,
+) {
     super::accept_loop(listener, shared, label, move |inbound, _peer| {
         let outbound: Outbound = outbound.clone();
-        async move { serve(inbound, outbound).await }
+        let traffic: Arc<Traffic> = Arc::clone(&traffic);
+        async move { serve(inbound, outbound, &traffic).await }
     })
     .await;
 }
 
-async fn serve(mut inbound: TcpStream, outbound: Outbound) -> io::Result<()> {
+async fn serve(mut inbound: TcpStream, outbound: Outbound, traffic: &Traffic) -> io::Result<()> {
     let stream: OutboundStream =
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(&mut inbound, &outbound)).await {
             Ok(result) => result?,
             Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, "SOCKS5 交握逾時")),
         };
-    let _ = stream.relay(inbound).await;
+    let _ = stream.relay(inbound, traffic).await;
     Ok(())
 }
 

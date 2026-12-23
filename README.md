@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.6`
+目前版本：`0.1.7`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -165,11 +165,11 @@ pwsh -File scripts/build-user-guide-pdf.ps1
 發布新版本不需要在自己的電腦打包。把 `Cargo.toml` 的版本號改好並推送到 `main` 之後，推送對應的標籤即可：
 
 ```powershell
-git tag v0.1.6
+git tag v0.1.7
 ```
 
 ```powershell
-git push origin v0.1.6
+git push origin v0.1.7
 ```
 
 標籤必須和 `Cargo.toml` 的版本一致，否則流程會中止。執行結果在儲存庫的 **Actions** 分頁。
@@ -232,6 +232,9 @@ cargo build --release --features uac-manifest
 | `process_rule` | **預留**：只保存設定，尚未生效。待實作 `ProcessInterceptor`（WinDivert / ProxiFyre 等）。 |
 
 規則在 VPN 連線後才開始監聽；新增／編輯／刪除會立即存檔並重啟監聽。
+
+**流量紀錄**：每條規則的「流量」欄顯示經 VPN 的上傳（↑）與下載（↓）量，單位 MB；狀態列顯示所有規則的總量。
+數字在程式開啟期間持續累計（斷線重連不歸零），按「流量歸零」可重新計算；關閉程式後不保留。
 
 預設附帶的規則（目標主機 `192.0.2.10` 是範例，請改成你要連的主機）：
 
