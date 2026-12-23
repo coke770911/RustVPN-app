@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.5`
+目前版本：`0.1.6`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -16,7 +16,7 @@
 
 ## 文件
 
-- [操作說明書](docs/USER_GUIDE.md)：安裝、連線、設定規則、疑難排解
+- [操作說明書](docs/USER_GUIDE.md)（每個 [Release](https://github.com/coke770911/RustVPN-app/releases) 另附 PDF 版）：安裝、連線、設定規則、疑難排解
 - [架構文件](docs/ARCHITECTURE.md)：模組分工、執行緒模型、內建 FortiGate 後端的運作方式
 - [規劃文件](docs/PLAN.md)：目標、各階段範圍、待辦事項、設計決策與風險
 - [專案代理規則](CLAUDE.md)：給 AI 代理與協作者的開發規範（機密處理、設計原則、發布流程）
@@ -146,21 +146,30 @@ pwsh -File scripts/build-installer.ps1
 產出 `dist/RustVPN-Setup-<版本>.exe`，版本號取自 `Cargo.toml`。預設為「只為目前使用者安裝」，不需要系統管理員權限。
 腳本會先執行 `cargo build --release` 再打包。安裝檔沒有數位簽章。
 
+### 操作說明書 PDF
+
+```powershell
+pwsh -File scripts/build-user-guide-pdf.ps1
+```
+
+把 `docs/USER_GUIDE.md` 轉成 `dist/RustVPN-UserGuide-<版本>.pdf`。需要 PowerShell 7 與 Microsoft Edge 或 Google Chrome（用無頭模式列印）。
+有放字型檔時會內嵌進 PDF。發布時由 GitHub Actions 自動產生並附在 Release 上，平常不需要手動執行。
+
 ### 自動化（GitHub Actions）
 
 | 流程 | 觸發時機 | 做什麼 |
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | 推送到 `main`、開 PR | 在 Windows、Linux、macOS 檢查格式、編譯（警告視為錯誤）、跑測試；另外掃描私有網段位址與不該進版控的檔案 |
-| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 在 Windows 跑測試、下載字型、打包安裝檔，建立 GitHub Release 並附上安裝檔與 SHA-256 |
+| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 在 Windows 跑測試、下載字型、打包安裝檔、把操作說明書轉成 PDF，建立 GitHub Release 並附上安裝檔、PDF 與 SHA-256 |
 
 發布新版本不需要在自己的電腦打包。把 `Cargo.toml` 的版本號改好並推送到 `main` 之後，推送對應的標籤即可：
 
 ```powershell
-git tag v0.1.5
+git tag v0.1.6
 ```
 
 ```powershell
-git push origin v0.1.5
+git push origin v0.1.6
 ```
 
 標籤必須和 `Cargo.toml` 的版本一致，否則流程會中止。執行結果在儲存庫的 **Actions** 分頁。

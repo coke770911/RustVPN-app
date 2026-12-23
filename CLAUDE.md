@@ -82,7 +82,7 @@ cargo test
 - push 前依序：更新版本號 → 更新文件 → 執行機密掃描 → 提交 → push。
 - 沒有被要求時不要 commit、push 或建立 Release。
 - 發布安裝檔由 GitHub Actions 進行：版本號推送到 `main` 後，推送標籤 `v<版本>`，
-  `.github/workflows/release.yml` 會測試、打包並建立 Release。推送標籤等同發布，同樣要先得到使用者同意。
+  `.github/workflows/release.yml` 會測試、打包、把操作說明書轉成 PDF（`scripts/build-user-guide-pdf.ps1`）並建立 Release。推送標籤等同發布，同樣要先得到使用者同意。
 - 推送後到 Actions 確認 CI 通過；失敗時要回報並修正，不可當成已完成。
 - 需要在本機打包時（例如測試安裝檔）：
 

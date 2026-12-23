@@ -30,7 +30,8 @@ const COLOR_IDLE: egui::Color32 = egui::Color32::from_rgb(130, 130, 130);
 /// 中文字型的來源，顯示在 Log 供排查豆腐字（□□□）問題。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FontSource {
-    /// 內嵌於執行檔的 Noto Sans TC（Static）。
+    /// 內嵌於執行檔的 Noto Sans TC（Static）。沒有放字型檔的建置不會用到這個值。
+    #[cfg_attr(not(embedded_font), allow(dead_code))]
     Embedded,
     /// 建置時沒有放字型檔，改用系統字型（值為字型檔路徑）。
     #[cfg_attr(embedded_font, allow(dead_code))]

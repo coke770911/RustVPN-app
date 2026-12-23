@@ -1,4 +1,4 @@
-# 發布：推送版本標籤（v<版本>）時，在 Windows 上測試、打包安裝檔，並建立 GitHub Release。
+# 發布：推送版本標籤（v<版本>）時，在 Windows 上測試、打包安裝檔、產生操作說明書 PDF，並建立 GitHub Release。
 #
 # 用法：先把 Cargo.toml 的版本號改好並推送到 main，再推送對應的標籤，例如
 #   git tag v0.1.5 && git push origin v0.1.5
@@ -81,6 +81,11 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/build-installer.ps1
 
+      # 與安裝檔一起發布，內容永遠對應同一個版本。使用執行器內建的 Edge／Chrome 列印成 PDF。
+      - name: 產生操作說明書 PDF
+        shell: pwsh
+        run: pwsh -File scripts/build-user-guide-pdf.ps1
+
       - name: 產生 Release 說明
         shell: pwsh
         env:
@@ -99,7 +104,7 @@ jobs:
           - SHA-256：``$hash``
           - 這個安裝檔由 GitHub Actions 從標籤 ``$($env:GITHUB_REF_NAME)`` 的原始碼自動建置。
 
-          使用方式請看[操作說明書]($repo/blob/main/docs/USER_GUIDE.md)，
+          使用方式請看附件的操作說明書 ``RustVPN-UserGuide-$($env:VERSION).pdf``（[線上版]($repo/blob/main/docs/USER_GUIDE.md)），
           已知限制請看 [README]($repo/blob/main/README.md#已知限制)，各版本的變更請看[規劃文件]($repo/blob/main/docs/PLAN.md#7-版本紀錄)。
 
           ## 授權
@@ -115,11 +120,12 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           $setup = "dist/RustVPN-Setup-$($env:VERSION).exe"
-          # Release 已存在（例如手動建立過）時只更新安裝檔，不覆蓋既有的說明。
+          $guide = "dist/RustVPN-UserGuide-$($env:VERSION).pdf"
+          # Release 已存在（例如手動建立過）時只更新附件，不覆蓋既有的說明。
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $setup --clobber
+            gh release upload $env:TAG $setup $guide --clobber
           } else {
-            gh release create $env:TAG $setup --title "RustVPN $($env:VERSION)" --notes-file release-notes.md --generate-notes
+            gh release create $env:TAG $setup $guide --title "RustVPN $($env:VERSION)" --notes-file release-notes.md --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { throw '發布失敗' }
