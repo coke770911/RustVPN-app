@@ -102,7 +102,7 @@ stateDiagram-v2
 | `fortissl/` | 內建 FortiGate SSL VPN 後端 |
 | `interface_proxy.rs` | 網卡偵測、來源位址綁定、`Outbound` 出口抽象 |
 | `listener/` | 流量轉發層 |
-| `platform/` | 平台相依：隱藏主控台視窗、權限判斷、啟動 RDP、系統匣 |
+| `platform/` | 平台相依：隱藏主控台視窗、權限判斷、啟動 RDP／SSH 終端機／WinRM／瀏覽器、系統匣 |
 
 ### 3.1 VPN 後端（`VpnBackend`）
 
@@ -226,6 +226,8 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 
 - `config.json` 位於系統設定目錄下的 `RustVPN/`（Windows 為 `%APPDATA%\RustVPN\`）。
 - 所有結構都有 `#[serde(default)]`，新增欄位不會讓舊設定檔讀取失敗。
+- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
+- 規則表格的按鈕依 port forward 的目標埠決定：22 → `platform::ssh`（開終端機執行 `ssh`，帳號先經字元檢查）、5985／5986 → `platform::winrm`（新開 PowerShell 視窗執行 `Enter-PSSession`，HTTPS 時只略過憑證名稱比對）、80／443 → `platform::web`（預設瀏覽器），其餘 → `platform::rdp`。
 - 規則以 `type` 欄位區分種類（`port_forward`／`socks5_proxy`／`process_rule`）。
 - `vpn_dns` 欄位已預留，尚未使用。
 - 密碼的憑證庫鍵值為服務 `RustVPN`、帳戶 `<帳號>@<伺服器>`。

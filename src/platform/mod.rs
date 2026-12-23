@@ -1,8 +1,11 @@
-//! 平台相依的功能：外部程式啟動、權限檢查、RDP 用戶端。
+//! 平台相依的功能：外部程式啟動、權限檢查、RDP、SSH、WinRM 用戶端與瀏覽器。
 
 pub mod privilege;
 pub mod rdp;
+pub mod ssh;
 pub mod tray;
+pub mod web;
+pub mod winrm;
 
 /// Windows `CREATE_NO_WINDOW`：搭配 `#![windows_subsystem = "windows"]` 時，
 /// 呼叫主控台程式不加這個旗標會閃出黑色 CMD 視窗。

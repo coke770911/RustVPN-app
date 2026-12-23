@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.3`
+目前版本：`0.1.4`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -59,24 +59,79 @@ RustVPN-app/
       ├─ mod.rs              隱藏主控台視窗的 Command（CREATE_NO_WINDOW）
       ├─ privilege.rs        Administrator / root 權限判斷
       ├─ rdp.rs              一鍵啟動 RDP（mstsc / Windows App / xfreerdp…）
+      ├─ ssh.rs              一鍵開啟 SSH 終端機
+      ├─ web.rs              以預設瀏覽器開啟轉發的網頁
+      ├─ winrm.rs            一鍵開啟 WinRM（PowerShell 遠端）工作階段
       └─ tray.rs             系統匣圖示（Windows：最小化時縮到系統匣）
 ```
 
 ## 建置
 
-1. 安裝 Rust（<https://rustup.rs>）。Windows 另需 Visual Studio 的「使用 C++ 的桌面開發」工作負載。
-2. **放置字型**（字型檔不在版控內，需自行取得）：把 **Static（靜態）** 版的 `NotoSansTC-Regular.ttf` 放到 `assets/fonts/`。
-   - 從 <https://fonts.google.com/noto/specimen/Noto+Sans+TC> 下載後，取壓縮檔內 `static/NotoSansTC-Regular.ttf`。
-   - **不要**用 `NotoSansTC-VariableFont_wght.ttf`（可變字型），`egui` 渲染會異常。
-   - 或執行 `pwsh -File scripts/fetch-font.ps1` 自動下載。
-   - 沒放字型也能編譯，但不會內嵌，執行時改用系統中文字型（建置時會有警告）。
-3. 建置與執行：
+### 編譯成執行檔
+
+**1. 安裝工具**
+
+| 平台 | 需要安裝 |
+| --- | --- |
+| Windows | [Rust](https://rustup.rs)（`winget install Rustlang.Rustup`），以及 Visual Studio Build Tools 的「使用 C++ 的桌面開發」工作負載 |
+| macOS | [Rust](https://rustup.rs)，以及 Xcode Command Line Tools（`xcode-select --install`） |
+| Linux（Debian／Ubuntu） | [Rust](https://rustup.rs)，以及 `build-essential pkg-config libssl-dev libdbus-1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev` |
+
+安裝後重新開啟終端機，確認工具可用：
+
+```powershell
+cargo --version
+```
+
+**2. 取得原始碼**
+
+```powershell
+git clone https://github.com/coke770911/RustVPN-app.git
+```
+
+```powershell
+cd RustVPN-app
+```
+
+**3. 放置字型**（字型檔不在版控內）
+
+```powershell
+pwsh -File scripts/fetch-font.ps1
+```
+
+這會把 **Static（靜態）** 版的 `NotoSansTC-Regular.ttf` 下載到 `assets/fonts/`。也可以手動處理：
+
+- 從 <https://fonts.google.com/noto/specimen/Noto+Sans+TC> 下載後，取壓縮檔內的 `static/NotoSansTC-Regular.ttf` 放到 `assets/fonts/`。
+- **不要**用 `NotoSansTC-VariableFont_wght.ttf`（可變字型），`egui` 渲染會異常。
+- 沒放字型也能編譯（建置時會有警告），但不會內嵌，執行時改用系統的中文字型。
+
+**4. 編譯**
+
+```powershell
+cargo build --release
+```
+
+第一次編譯要下載並編譯所有相依套件，約需數分鐘。完成後執行檔在：
+
+| 平台 | 執行檔位置 |
+| --- | --- |
+| Windows | `target\release\rustvpn-app.exe` |
+| macOS／Linux | `target/release/rustvpn-app` |
+
+這是單一執行檔，字型已內嵌，可以直接複製到別的地方或別台電腦執行，不需要其他檔案。
+Windows 版靜態連結 C 執行階段，目標電腦不需要另外安裝 VC++ 可轉散發套件。
+
+重新編譯前要先關閉執行中的程式，否則會因為執行檔被占用而失敗。
+
+**5. 執行**
+
+直接執行上面的執行檔，或在開發時用：
 
 ```powershell
 cargo run --release
 ```
 
-Linux 需要的系統套件（Debian / Ubuntu）：`libdbus-1-dev pkg-config`（keyring 的 Secret Service）以及 eframe 所需的 `libxkbcommon-dev libwayland-dev libgl1-mesa-dev`。
+把 `--release` 拿掉會編譯成除錯版（`target/debug/`），編譯較快但執行較慢、檔案較大。
 
 ### 製作 Windows 安裝檔
 
@@ -87,7 +142,7 @@ pwsh -File scripts/build-installer.ps1
 ```
 
 產出 `dist/RustVPN-Setup-<版本>.exe`，版本號取自 `Cargo.toml`。預設為「只為目前使用者安裝」，不需要系統管理員權限。
-執行檔靜態連結 C 執行階段，目標電腦不需要另外安裝 VC++ 可轉散發套件。安裝檔沒有數位簽章。
+腳本會先執行 `cargo build --release` 再打包。安裝檔沒有數位簽章。
 
 ### 測試
 
@@ -142,11 +197,27 @@ cargo build --release --features uac-manifest
 
 | 類型 | 說明 |
 | --- | --- |
-| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。每列有「啟動 RDP」按鈕。 |
+| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。每列的按鈕依目標埠而定：22 為「啟動 SSH」、5985／5986 為「啟動 WinRM」、80／443 為「開啟網頁」，其餘為「啟動 RDP」。 |
 | `socks5_proxy` | 本地 SOCKS5（無認證、CONNECT、IPv4／網域名稱），例如 `127.0.0.1:1080`；連進來的流量一律從 VPN 網卡送出。 |
 | `process_rule` | **預留**：只保存設定，尚未生效。待實作 `ProcessInterceptor`（WinDivert / ProxiFyre 等）。 |
 
 規則在 VPN 連線後才開始監聽；新增／編輯／刪除會立即存檔並重啟監聽。
+
+預設附帶的規則（目標主機 `192.0.2.10` 是範例，請改成你要連的主機）：
+
+| 名稱 | 本地監聽 | 目標埠 |
+| --- | --- | --- |
+| RDP 範例 | `127.0.0.1:13389` | 3389 |
+| SSH 範例 | `127.0.0.1:10022` | 22 |
+| HTTP 範例 | `127.0.0.1:18080` | 80 |
+| HTTPS 範例 | `127.0.0.1:18443` | 443 |
+| WinRM 範例 | `127.0.0.1:15985` | 5985 |
+| WinRM HTTPS 範例 | `127.0.0.1:15986` | 5986 |
+| 本地 SOCKS5 | `127.0.0.1:1080` | 由用戶端指定 |
+
+從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM 範例會自動補上，目標主機沿用你第一筆轉發規則的主機。
+
+RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`），不是直接連目標主機。
 
 ### 確認分流是否生效
 
@@ -160,15 +231,13 @@ curl.exe https://api.ipify.org
 curl.exe --socks5 127.0.0.1:1080 https://api.ipify.org
 ```
 
-RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`），不是直接連目標主機。
-
 ### 設定檔
 
 位置：`<系統設定目錄>/RustVPN/config.json`（Windows 為 `%APPDATA%\RustVPN\config.json`），啟動時會顯示在 Log。
 
 ```json
 {
-  "version": 1,
+  "version": 3,
   "profile": {
     "server_host": "vpn.example.com",
     "server_port": 443,
@@ -181,9 +250,12 @@ RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`
     { "id": 1, "name": "RDP 範例", "enabled": true, "type": "port_forward",
       "listen_host": "127.0.0.1", "listen_port": 13389,
       "target_host": "192.0.2.10", "target_port": 3389 },
-    { "id": 2, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",
+    { "id": 2, "name": "SSH 範例", "enabled": true, "type": "port_forward",
+      "listen_host": "127.0.0.1", "listen_port": 10022,
+      "target_host": "192.0.2.10", "target_port": 22, "login_user": "your.account" },
+    { "id": 7, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",
       "listen_host": "127.0.0.1", "listen_port": 1080 },
-    { "id": 3, "name": "mstsc", "enabled": false, "type": "process_rule",
+    { "id": 8, "name": "mstsc", "enabled": false, "type": "process_rule",
       "matcher": { "by": "exe_name", "value": "mstsc.exe" }, "action": "via_vpn" }
   ],
   "vpn_dns": null

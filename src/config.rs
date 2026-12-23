@@ -8,8 +8,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::ssh::SSH_PORT;
+use crate::platform::web::{HTTPS_PORT, HTTP_PORT};
+use crate::platform::winrm::{WINRM_HTTPS_PORT, WINRM_HTTP_PORT};
+
 /// 設定檔格式版本，未來欄位有破壞性變更時遞增。
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 3;
+/// 範例規則的目標主機（保留給文件使用的位址，使用者要改成自己的主機）。
+const EXAMPLE_TARGET: &str = "192.0.2.10";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,33 +27,67 @@ pub struct AppConfig {
     pub vpn_dns: Option<String>,
 }
 
+/// 預設附帶的服務範例：（規則名稱、目標埠、建議的本地監聽埠、從哪個設定檔版本開始附帶）。
+/// 本地埠避開瀏覽器封鎖的埠（例如 10080）。
+const SERVICE_EXAMPLES: [(&str, u16, u16, u32); 5] = [
+    ("SSH 範例", SSH_PORT, 10022, 2),
+    ("HTTP 範例", HTTP_PORT, 18080, 2),
+    ("HTTPS 範例", HTTPS_PORT, 18443, 2),
+    ("WinRM 範例", WINRM_HTTP_PORT, 15985, 3),
+    ("WinRM HTTPS 範例", WINRM_HTTPS_PORT, 15986, 3),
+];
+
+/// 範例轉發規則：本機 `listen_port` → 經 VPN → `target_host:target_port`。
+fn example_rule(
+    id: u64,
+    name: &str,
+    listen_port: u16,
+    target_host: &str,
+    target_port: u16,
+) -> Rule {
+    Rule {
+        id,
+        name: name.to_owned(),
+        enabled: true,
+        kind: RuleKind::PortForward {
+            listen_host: "127.0.0.1".to_owned(),
+            listen_port,
+            target_host: target_host.to_owned(),
+            target_port,
+            login_user: String::new(),
+        },
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             version: CONFIG_VERSION,
             profile: VpnProfile::default(),
-            rules: vec![
-                Rule {
-                    id: 1,
-                    name: "RDP 範例".to_owned(),
-                    enabled: true,
-                    kind: RuleKind::PortForward {
-                        listen_host: "127.0.0.1".to_owned(),
-                        listen_port: 13389,
-                        target_host: "192.0.2.10".to_owned(),
-                        target_port: 3389,
-                    },
-                },
-                Rule {
-                    id: 2,
+            rules: {
+                let mut rules: Vec<Rule> =
+                    vec![example_rule(1, "RDP 範例", 13389, EXAMPLE_TARGET, 3389)];
+                for (name, target_port, listen_port, _) in SERVICE_EXAMPLES {
+                    let id: u64 = rules.len() as u64 + 1;
+                    rules.push(example_rule(
+                        id,
+                        name,
+                        listen_port,
+                        EXAMPLE_TARGET,
+                        target_port,
+                    ));
+                }
+                rules.push(Rule {
+                    id: rules.len() as u64 + 1,
                     name: "本地 SOCKS5".to_owned(),
                     enabled: true,
                     kind: RuleKind::Socks5Proxy {
                         listen_host: "127.0.0.1".to_owned(),
                         listen_port: 1080,
                     },
-                },
-            ],
+                });
+                rules
+            },
             vpn_dns: None,
         }
     }
@@ -177,6 +217,9 @@ pub enum RuleKind {
         listen_port: u16,
         target_host: String,
         target_port: u16,
+        /// 「啟動 SSH」／「啟動 WinRM」使用的登入帳號；留空時由用戶端程式自行決定或詢問。
+        #[serde(default, alias = "ssh_user", skip_serializing_if = "String::is_empty")]
+        login_user: String,
     },
     /// 第二階段：本地 SOCKS5 Proxy，所有連線一律從 VPN 網卡送出。
     Socks5Proxy {
@@ -262,12 +305,58 @@ impl AppConfig {
         base.join("RustVPN").join("config.json")
     }
 
+    /// 把舊版設定檔升級到目前的版本。
+    ///
+    /// 補上舊版之後才加入的範例規則（版本 2：SSH、HTTP、HTTPS；版本 3：WinRM）。
+    /// 已經有相同目標埠的轉發規則就不補；目標主機沿用第一條 port forward 規則的主機，
+    /// 讓既有使用者不必重填。每個範例只在跨過它的版本時補一次，之後刪掉不會再長回來。
+    fn migrate(&mut self) {
+        if self.version < CONFIG_VERSION {
+            let mut target_ports: Vec<u16> = Vec::new();
+            let mut first_target: Option<String> = None;
+            let mut used_ports: Vec<u16> = Vec::new();
+            for rule in &self.rules {
+                if let Some((_, port)) = rule.kind.listen_endpoint() {
+                    used_ports.push(port);
+                }
+                if let RuleKind::PortForward {
+                    target_host,
+                    target_port,
+                    ..
+                } = &rule.kind
+                {
+                    target_ports.push(*target_port);
+                    first_target.get_or_insert_with(|| target_host.clone());
+                }
+            }
+            let target: String = first_target.unwrap_or_else(|| EXAMPLE_TARGET.to_owned());
+            for (name, target_port, preferred, since) in SERVICE_EXAMPLES {
+                if self.version >= since || target_ports.contains(&target_port) {
+                    continue;
+                }
+                // 建議的本地埠被占用時，往後找一個空的。
+                let free_port: Option<u16> = (preferred..=preferred.saturating_add(100))
+                    .find(|port| !used_ports.contains(port));
+                if let Some(listen_port) = free_port {
+                    let id: u64 = self.rules.iter().map(|rule| rule.id).max().unwrap_or(0) + 1;
+                    self.rules
+                        .push(example_rule(id, name, listen_port, &target, target_port));
+                    used_ports.push(listen_port);
+                }
+            }
+        }
+        self.version = CONFIG_VERSION;
+    }
+
     /// 讀取設定；檔案不存在時回傳預設值，格式錯誤時回傳錯誤訊息與預設值。
     pub fn load() -> (Self, Option<String>) {
         let path: PathBuf = Self::path();
         match fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<AppConfig>(&text) {
-                Ok(config) => (config, None),
+                Ok(mut config) => {
+                    config.migrate();
+                    (config, None)
+                }
                 Err(err) => (
                     Self::default(),
                     Some(format!("設定檔格式錯誤，已改用預設值：{err}")),
@@ -292,5 +381,106 @@ impl AppConfig {
 
     pub fn next_rule_id(&self) -> u64 {
         self.rules.iter().map(|rule| rule.id).max().unwrap_or(0) + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_has_rdp_ssh_web_and_socks5_rules() {
+        let config: AppConfig = AppConfig::default();
+        let targets: Vec<String> = config
+            .rules
+            .iter()
+            .map(|rule| rule.kind.target_text())
+            .collect();
+        assert_eq!(
+            &targets[..6],
+            [
+                "192.0.2.10:3389",
+                "192.0.2.10:22",
+                "192.0.2.10:80",
+                "192.0.2.10:443",
+                "192.0.2.10:5985",
+                "192.0.2.10:5986"
+            ]
+        );
+        let ids: Vec<u64> = config.rules.iter().map(|rule| rule.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn migration_adds_missing_examples_once_and_reuses_first_target() {
+        let old: &str = r#"{"version":1,"profile":{},"rules":[
+            {"id":5,"name":"RDP","enabled":true,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":10022,"target_host":"198.51.100.7","target_port":3389},
+            {"id":6,"name":"網站","enabled":true,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":8443,"target_host":"198.51.100.8","target_port":443}
+        ]}"#;
+        let mut config: AppConfig = serde_json::from_str(old).expect("舊版設定檔應可解析");
+        config.migrate();
+        assert_eq!(config.version, CONFIG_VERSION);
+        // 已有 443 的規則，所以補 SSH、HTTP 與兩筆 WinRM
+        assert_eq!(config.rules.len(), 6);
+        assert_eq!(config.rules[4].kind.target_text(), "198.51.100.7:5985");
+        assert_eq!(
+            config.rules[5].kind.listen_endpoint(),
+            Some(("127.0.0.1", 15986))
+        );
+        let ssh: &Rule = &config.rules[2];
+        assert_eq!(ssh.id, 7);
+        assert_eq!(ssh.kind.target_text(), "198.51.100.7:22");
+        // 10022 已被占用，改用下一個空的埠
+        assert_eq!(ssh.kind.listen_endpoint(), Some(("127.0.0.1", 10023)));
+        let http: &Rule = &config.rules[3];
+        assert_eq!(http.id, 8);
+        assert_eq!(http.kind.target_text(), "198.51.100.7:80");
+        assert_eq!(http.kind.listen_endpoint(), Some(("127.0.0.1", 18080)));
+
+        // 再跑一次不會重複新增
+        config.migrate();
+        assert_eq!(config.rules.len(), 6);
+    }
+
+    #[test]
+    fn migration_from_version_2_only_adds_winrm_and_reads_old_field_name() {
+        // 版本 2 的使用者把 HTTP 範例刪掉了：升級時不可以再補回來。
+        let old: &str = r#"{"version":2,"profile":{},"rules":[
+            {"id":1,"name":"SSH","enabled":true,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":10022,"target_host":"198.51.100.7","target_port":22,
+             "ssh_user":"your.account"}
+        ]}"#;
+        let mut config: AppConfig = serde_json::from_str(old).expect("版本 2 設定檔應可解析");
+        config.migrate();
+        let targets: Vec<String> = config
+            .rules
+            .iter()
+            .map(|rule| rule.kind.target_text())
+            .collect();
+        assert_eq!(
+            targets,
+            ["198.51.100.7:22", "198.51.100.7:5985", "198.51.100.7:5986"]
+        );
+        match &config.rules[0].kind {
+            RuleKind::PortForward { login_user, .. } => assert_eq!(login_user, "your.account"),
+            other => panic!("非預期的規則：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn migration_keeps_existing_examples() {
+        let mut config: AppConfig = AppConfig::default();
+        config.version = 1;
+        config.migrate();
+        assert_eq!(config.rules.len(), 7);
+    }
+
+    #[test]
+    fn empty_login_user_is_not_written_to_config() {
+        let text: String = serde_json::to_string(&AppConfig::default()).expect("序列化");
+        assert!(!text.contains("login_user"));
+        assert!(!text.contains("ssh_user"));
     }
 }

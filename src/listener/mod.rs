@@ -38,6 +38,7 @@ impl ListenerSet {
                     listen_port,
                     target_host,
                     target_port,
+                    ..
                 } => {
                     let Some(listener) = bind(rule, listen_host, *listen_port, shared).await else {
                         continue;
