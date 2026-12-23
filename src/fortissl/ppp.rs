@@ -73,6 +73,8 @@ pub enum PppEvent {
     Up { ip: Ipv4Addr, dns: Vec<Ipv4Addr> },
     /// 收到的 IPv4 封包。
     IpPacket(Vec<u8>),
+    /// 對端回覆了我方的 Echo-Request（用來量測延遲）。
+    EchoReply { id: u8 },
     /// 連線終止（值為原因）。
     Terminated(String),
 }
@@ -129,7 +131,7 @@ impl Ppp {
         self.lcp_request()
     }
 
-    /// LCP Echo-Request，用來保活與偵測斷線。
+    /// LCP Echo-Request，用來保活、偵測斷線與量測延遲。封包的第 4 個位元組是 Identifier。
     pub fn echo_request(&mut self) -> Vec<u8> {
         let id: u8 = self.take_id();
         control(PROTO_LCP, CODE_ECHO_REQUEST, id, &self.magic.to_be_bytes())
@@ -291,7 +293,8 @@ impl Ppp {
                     &reply,
                 )));
             }
-            // Terminate-Ack、Code-Reject、Protocol-Reject、Echo-Reply、Discard-Request：不需處理。
+            CODE_ECHO_REPLY => events.push(PppEvent::EchoReply { id }),
+            // Terminate-Ack、Code-Reject、Protocol-Reject、Discard-Request：不需處理。
             _ => {}
         }
         if self.lcp_opened() && !self.ipcp_started {
@@ -509,7 +512,7 @@ mod tests {
             PROTO_IPCP,
             CODE_CONFIGURE_REQUEST,
             1,
-            &[3, 6, 10, 0, 0, 1],
+            &[3, 6, 198, 51, 100, 1],
         ));
         assert_eq!(sent(&events)[0][2], CODE_CONFIGURE_ACK);
 
@@ -525,12 +528,12 @@ mod tests {
             PROTO_IPCP,
             CODE_CONFIGURE_NAK,
             retry_id,
-            &[3, 6, 10, 212, 134, 200, 129, 6, 10, 0, 0, 53],
+            &[3, 6, 198, 51, 100, 200, 129, 6, 198, 51, 100, 53],
         ));
         let final_request: &Vec<u8> = sent(&events)[0];
         assert_eq!(
             &final_request[6..],
-            &[3, 6, 10, 212, 134, 200, 129, 6, 10, 0, 0, 53]
+            &[3, 6, 198, 51, 100, 200, 129, 6, 198, 51, 100, 53]
         );
 
         let events: Vec<PppEvent> = ppp.handle(&control(
@@ -542,8 +545,8 @@ mod tests {
         assert_eq!(
             events,
             vec![PppEvent::Up {
-                ip: Ipv4Addr::new(10, 212, 134, 200),
-                dns: vec![Ipv4Addr::new(10, 0, 0, 53)],
+                ip: Ipv4Addr::new(198, 51, 100, 200),
+                dns: vec![Ipv4Addr::new(198, 51, 100, 53)],
             }]
         );
         assert!(ppp.is_up());
@@ -582,6 +585,12 @@ mod tests {
                 0xDD
             ]
         );
+
+        // 對端回覆我方的 Echo-Request → 回報 Identifier 供量測延遲
+        let echo: Vec<u8> = ppp.echo_request();
+        let events: Vec<PppEvent> =
+            ppp.handle(&control(PROTO_LCP, CODE_ECHO_REPLY, echo[3], &[1, 2, 3, 4]));
+        assert_eq!(events, vec![PppEvent::EchoReply { id: echo[3] }]);
 
         // IPv6CP（0x8057）→ Protocol-Reject
         let events: Vec<PppEvent> = ppp.handle(&[0x80, 0x57, 1, 1, 0, 4]);

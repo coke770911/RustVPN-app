@@ -30,9 +30,11 @@ use crate::state::SharedHandle;
 use crate::vpn_manager::{ConnectRequest, VpnBackend, VpnError};
 
 const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(30);
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+/// 延遲連續這麼多次超過上限，才判定連線異常（避免單次抖動就斷線）。
+const SLOW_SAMPLES_LIMIT: u32 = 3;
 /// 這麼久沒收到任何封包（含 Echo-Reply）就判定通道已斷。
-const DEAD_PEER_TIMEOUT: Duration = Duration::from_secs(45);
+const DEAD_PEER_TIMEOUT: Duration = Duration::from_secs(30);
 const PACKET_QUEUE: usize = 512;
 
 struct Session {
@@ -111,7 +113,14 @@ impl VpnBackend for FortiSslBackend {
         let session: &mut Session = self.session.insert(Session {
             gateway,
             cookies,
-            tunnel: tokio::spawn(run_tunnel(tls, up_tx, to_stack, from_stack, shared.clone())),
+            tunnel: tokio::spawn(run_tunnel(
+                tls,
+                up_tx,
+                to_stack,
+                from_stack,
+                shared.clone(),
+                profile.latency_limit_ms,
+            )),
             stack: None,
         });
 
@@ -176,6 +185,7 @@ async fn run_tunnel(
     to_stack: mpsc::Sender<Vec<u8>>,
     from_stack: mpsc::Receiver<Vec<u8>>,
     shared: SharedHandle,
+    latency_limit_ms: u32,
 ) {
     let (reader, mut writer) = tokio::io::split(tls);
     // 讀取放在獨立工作：read_exact 不是 cancel-safe，不能直接放進 select!。
@@ -183,7 +193,16 @@ async fn run_tunnel(
     let reader_task: JoinHandle<()> = tokio::spawn(read_frames(reader, frame_tx));
 
     let mut up_tx: Option<oneshot::Sender<Result<TunnelUp, String>>> = Some(up_tx);
-    let end: TunnelEnd = drive(&mut writer, frames, &mut up_tx, to_stack, from_stack).await;
+    let end: TunnelEnd = drive(
+        &mut writer,
+        frames,
+        &mut up_tx,
+        to_stack,
+        from_stack,
+        &shared,
+        latency_limit_ms,
+    )
+    .await;
     reader_task.abort();
     let _ = writer.shutdown().await;
 
@@ -204,6 +223,8 @@ async fn drive(
     up_tx: &mut Option<oneshot::Sender<Result<TunnelUp, String>>>,
     to_stack: mpsc::Sender<Vec<u8>>,
     mut from_stack: mpsc::Receiver<Vec<u8>>,
+    shared: &SharedHandle,
+    latency_limit_ms: u32,
 ) -> TunnelEnd {
     let io_failed = |err: std::io::Error| TunnelEnd::Remote(format!("通道寫入失敗：{err}"));
 
@@ -216,6 +237,9 @@ async fn drive(
     let mut last_received: tokio::time::Instant = tokio::time::Instant::now();
     let mut keepalive: tokio::time::Interval = tokio::time::interval(KEEPALIVE_INTERVAL);
     keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // 延遲量測：記下最近一次 Echo-Request 的 Identifier 與送出時間，收到對應的 Echo-Reply 時計算來回時間。
+    let mut pending_echo: Option<(u8, tokio::time::Instant)> = None;
+    let mut latency: LatencyJudge = LatencyJudge::new(latency_limit_ms);
 
     loop {
         tokio::select! {
@@ -245,6 +269,15 @@ async fn drive(
                                 return TunnelEnd::Local;
                             }
                         }
+                        PppEvent::EchoReply { id } => {
+                            if let Some((_, sent_at)) = pending_echo.take_if(|(expected, _)| *expected == id) {
+                                let elapsed_ms: u32 = sent_at.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+                                shared.set_latency(elapsed_ms);
+                                if let Some(reason) = latency.record(elapsed_ms) {
+                                    return TunnelEnd::Remote(reason);
+                                }
+                            }
+                        }
                         PppEvent::Terminated(reason) => return TunnelEnd::Remote(reason),
                     }
                 }
@@ -267,12 +300,56 @@ async fn drive(
                 if last_received.elapsed() > DEAD_PEER_TIMEOUT {
                     return TunnelEnd::Remote("伺服器沒有回應（保活逾時）".to_owned());
                 }
+                // Echo 只在 PPP 建立後才有意義。
+                if !ppp.is_up() {
+                    continue;
+                }
+                // 上一個 Echo 到現在都沒回覆：延遲至少是一個保活週期，同樣計入判斷。
+                if let Some((_, sent_at)) = pending_echo.take() {
+                    let elapsed_ms: u32 = sent_at.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+                    shared.set_latency(elapsed_ms);
+                    if let Some(reason) = latency.record(elapsed_ms) {
+                        return TunnelEnd::Remote(reason);
+                    }
+                }
                 let echo: Vec<u8> = ppp.echo_request();
+                pending_echo = echo.get(3).map(|id| (*id, tokio::time::Instant::now()));
                 if let Err(err) = write_frame(writer, &echo).await {
                     return io_failed(err);
                 }
             }
         }
+    }
+}
+
+/// 延遲判斷：連續多次量測超過上限才視為連線異常。
+struct LatencyJudge {
+    /// 上限（毫秒）；0 代表不判斷。
+    limit_ms: u32,
+    slow_samples: u32,
+}
+
+impl LatencyJudge {
+    fn new(limit_ms: u32) -> Self {
+        Self {
+            limit_ms,
+            slow_samples: 0,
+        }
+    }
+
+    /// 記錄一次量測。回傳 `Some(原因)` 代表應該中斷連線。
+    fn record(&mut self, latency_ms: u32) -> Option<String> {
+        if self.limit_ms == 0 || latency_ms <= self.limit_ms {
+            self.slow_samples = 0;
+            return None;
+        }
+        self.slow_samples += 1;
+        (self.slow_samples >= SLOW_SAMPLES_LIMIT).then(|| {
+            format!(
+                "延遲連續 {SLOW_SAMPLES_LIMIT} 次超過上限（最近一次 {latency_ms} ms，上限 {} ms）",
+                self.limit_ms
+            )
+        })
     }
 }
 
@@ -324,6 +401,31 @@ async fn read_frames(mut reader: ReadHalf<Tls>, frames: mpsc::Sender<Result<Vec<
         }
         if frames.send(Ok(packet)).await.is_err() {
             return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latency_judge_needs_consecutive_slow_samples() {
+        let mut judge: LatencyJudge = LatencyJudge::new(500);
+        assert_eq!(judge.record(800), None);
+        assert_eq!(judge.record(900), None);
+        // 中間有一次正常就重新計數
+        assert_eq!(judge.record(40), None);
+        assert_eq!(judge.record(800), None);
+        assert_eq!(judge.record(800), None);
+        assert!(judge.record(1200).is_some());
+    }
+
+    #[test]
+    fn latency_judge_disabled_when_limit_is_zero() {
+        let mut judge: LatencyJudge = LatencyJudge::new(0);
+        for _ in 0..10 {
+            assert_eq!(judge.record(60_000), None);
         }
     }
 }

@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.2`
+目前版本：`0.1.3`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -18,15 +18,18 @@
 
 - [操作說明書](docs/USER_GUIDE.md)：安裝、連線、設定規則、疑難排解
 - [架構文件](docs/ARCHITECTURE.md)：模組分工、執行緒模型、內建 FortiGate 後端的運作方式
+- [規劃文件](docs/PLAN.md)：目標、各階段範圍、待辦事項、設計決策與風險
+- [專案代理規則](CLAUDE.md)：給 AI 代理與協作者的開發規範（機密處理、設計原則、發布流程）
 
 ## 目錄結構
 
 ```
 RustVPN-app/
 ├─ Cargo.toml
+├─ CLAUDE.md                 專案代理規則
 ├─ LICENSE                   MIT 授權
 ├─ .cargo/config.toml        Windows 靜態連結 C 執行階段
-├─ docs/                     操作說明書、架構文件
+├─ docs/                     操作說明書、架構文件、規劃文件
 ├─ installer/rustvpn.iss     Inno Setup 安裝檔腳本
 ├─ build.rs                  字型偵測（cfg embedded_font）＋ Windows UAC Manifest（預留）
 ├─ assets/fonts/             放 Static 版 NotoSansTC-Regular.ttf
@@ -125,17 +128,21 @@ cargo build --release --features uac-manifest
 - **信任憑證指紋**（內建後端）：伺服器憑證預設以系統信任鏈驗證。自簽憑證驗證失敗時，錯誤訊息會附上該憑證的 SHA-256 指紋，
   核對無誤後填入此欄即可（之後只接受指紋完全相同的憑證）。
 - **VPN 網卡提示**（其他後端）：留空時自動偵測（連線後新出現的介面，或名稱含 `ppp` / `tun` / `forti` / `vpn` 等）。
-  偵測不到時填網卡名稱的一部分或 IP 前綴（例如 `10.212.`）。
+  偵測不到時填網卡名稱的一部分或 IP 前綴（例如 `198.51.100.`）。
 - **記住密碼**：存入 Windows Credential Manager / macOS Keychain / Linux Secret Service，**不會寫入 `config.json`**。
 - **最小化縮到系統匣**（Windows）：按最小化後視窗收到系統匣，VPN 在背景繼續運作；左鍵點圖示還原，右鍵選單可中斷連線或結束。
 - 視窗關閉或按「中斷連線」時，會終止底層 VPN 子程序並釋放所有監聽中的 Socket。
-- 背景每 5 秒檢查一次連線，VPN 網卡消失或通道中斷就自動停止所有轉發。內建後端每 10 秒送一次保活封包，45 秒沒有回應視為斷線。
+- 背景每 5 秒檢查一次連線，VPN 網卡消失或通道中斷就自動停止所有轉發。內建後端每 5 秒送一次保活封包，30 秒沒有回應視為斷線。
+- **斷線自動重連**：連線中斷後依序等待 3、10、30、60 秒重試，最多 4 次。帳密被拒、IP 被封鎖這類失敗不重試（避免反覆送出錯誤帳密）。
+  使用者主動按「中斷連線」不會觸發重連。
+- **延遲顯示與判斷**（內建後端）：狀態列顯示通道的來回延遲（ms），每 5 秒量測一次。
+  「延遲上限」預設 2000 ms，連續 3 次超過就視為連線異常並中斷（搭配自動重連會重新連線）；設為 0 則只顯示、不判斷。
 
 ### 分流規則頁籤
 
 | 類型 | 說明 |
 | --- | --- |
-| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.168.1.10:3389`。每列有「啟動 RDP」按鈕。 |
+| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。每列有「啟動 RDP」按鈕。 |
 | `socks5_proxy` | 本地 SOCKS5（無認證、CONNECT、IPv4／網域名稱），例如 `127.0.0.1:1080`；連進來的流量一律從 VPN 網卡送出。 |
 | `process_rule` | **預留**：只保存設定，尚未生效。待實作 `ProcessInterceptor`（WinDivert / ProxiFyre 等）。 |
 
@@ -173,7 +180,7 @@ RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`
   "rules": [
     { "id": 1, "name": "RDP 範例", "enabled": true, "type": "port_forward",
       "listen_host": "127.0.0.1", "listen_port": 13389,
-      "target_host": "192.168.1.10", "target_port": 3389 },
+      "target_host": "192.0.2.10", "target_port": 3389 },
     { "id": 2, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",
       "listen_host": "127.0.0.1", "listen_port": 1080 },
     { "id": 3, "name": "mstsc", "enabled": false, "type": "process_rule",
@@ -199,7 +206,7 @@ RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`
   `vpn_dns` 欄位已預留，尚未實作。
 - **Linux / macOS 路由**：這兩個系統選路只看目的位址，本工具除了綁定來源 IP，還會以 `SO_BINDTODEVICE`（Linux）／
   `IP_BOUND_IF`（macOS）把 Socket 綁到 VPN 介面。但搭配 `--no-routes` 時，VPN 介面上除了對端位址外沒有其他路由，
-  目標網段若不可達，需自行在**該介面**加上專屬路由（不是預設路由），例如 `ip route add 192.168.1.0/24 dev ppp0`。
+  目標網段若不可達，需自行在**該介面**加上專屬路由（不是預設路由），例如 `ip route add 192.0.2.0/24 dev ppp0`。
 - **rasdial**：只能從命令列參數接收密碼，連線瞬間同機其他程序可看到參數。
 - **SOCKS5**：不支援認證、UDP ASSOCIATE、BIND 與 IPv6 目標；請只監聽 `127.0.0.1`。
 - 僅處理 IPv4 與 TCP。

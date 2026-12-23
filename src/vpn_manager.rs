@@ -33,10 +33,23 @@ pub enum VpnError {
     },
     #[error("{0}")]
     Backend(String),
+    /// 認證被伺服器拒絕（帳密錯誤、需要雙因子、IP 被封鎖…）。重試也不會成功。
+    #[error("{0}")]
+    Auth(String),
     #[error("此平台不支援 {0} 後端")]
     Unsupported(&'static str),
     #[error("設定不完整：{0}")]
     InvalidConfig(&'static str),
+}
+
+impl VpnError {
+    /// 自動重連時是否值得再試：設定錯誤與認證被拒不重試，網路層的失敗才重試。
+    pub fn is_retryable(&self) -> bool {
+        !matches!(
+            self,
+            Self::Auth(_) | Self::InvalidConfig(_) | Self::Unsupported(_)
+        )
+    }
 }
 
 /// 一次連線請求。密碼只存在記憶體，不會落地。

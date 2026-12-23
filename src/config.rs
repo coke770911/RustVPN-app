@@ -34,7 +34,7 @@ impl Default for AppConfig {
                     kind: RuleKind::PortForward {
                         listen_host: "127.0.0.1".to_owned(),
                         listen_port: 13389,
-                        target_host: "192.168.1.10".to_owned(),
+                        target_host: "192.0.2.10".to_owned(),
                         target_port: 3389,
                     },
                 },
@@ -61,13 +61,18 @@ pub struct VpnProfile {
     pub server_port: u16,
     pub username: String,
     pub remember_password: bool,
+    /// 連線中斷後自動重新連線（最多 4 次；帳密被拒不重試）。
+    pub auto_reconnect: bool,
+    /// 內建 FortiGate 後端：通道延遲上限（毫秒）。連續 3 次量測超過就視為連線異常並中斷
+    /// （搭配 `auto_reconnect` 會自動重連）。0 代表只顯示延遲、不做判斷。
+    pub latency_limit_ms: u32,
     pub backend: BackendKind,
     /// 內建 FortiGate 後端：認證領域（Realm），多數環境留空。
     pub realm: String,
     /// 內建 FortiGate 後端：信任的伺服器憑證 SHA-256 指紋（自簽憑證用）。
     /// 留空則以系統信任鏈驗證憑證。
     pub trusted_cert_sha256: String,
-    /// VPN 網卡提示：可填網卡名稱的一部分（如 `ppp`、`Fortinet`），或 IP 前綴（如 `10.212.`）。
+    /// VPN 網卡提示：可填網卡名稱的一部分（如 `ppp`、`Fortinet`），或 IP 前綴（如 `198.51.100.`）。
     /// 留空則自動偵測。
     pub interface_hint: String,
     /// Windows `rasdial` 使用的 VPN 連線名稱（電話簿項目）。
@@ -84,6 +89,8 @@ impl Default for VpnProfile {
             server_port: 443,
             username: String::new(),
             remember_password: false,
+            auto_reconnect: true,
+            latency_limit_ms: 2000,
             backend: BackendKind::FortiSsl,
             realm: String::new(),
             trusted_cert_sha256: String::new(),

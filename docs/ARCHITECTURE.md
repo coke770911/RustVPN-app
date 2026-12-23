@@ -69,7 +69,11 @@ stateDiagram-v2
     Connecting --> Failed: 後端回報錯誤
     Connecting --> Disconnected: Disconnect（取消）
     Connected --> Disconnected: Disconnect
-    Connected --> Failed: 健康檢查發現連線中斷
+    Connected --> Reconnecting: 健康檢查發現連線中斷（已啟用自動重連）
+    Connected --> Failed: 健康檢查發現連線中斷（未啟用）
+    Reconnecting --> Connected: 重連成功
+    Reconnecting --> Failed: 重試 4 次失敗，或認證被拒
+    Reconnecting --> Disconnected: Disconnect（取消）
     Failed --> Connecting: Connect
     Connected --> [*]: Shutdown
 ```
@@ -77,7 +81,11 @@ stateDiagram-v2
 要點：
 
 - **連線可取消**：`backend.connect()` 與「等待取消指令」放在同一個 `select!`。使用者在連線途中按「中斷連線」或關視窗，連線 Future 會被丟棄，接著呼叫 `backend.disconnect()` 清理。因此每個後端都必須在啟動子程序或工作後**立刻**把它存進 `self`。
-- **健康檢查**：每 5 秒檢查一次 `backend.is_alive()`，以及（使用實體網卡時）該網卡是否仍存在。失敗就收掉所有監聽並把狀態設為失敗。
+- **健康檢查**：每 5 秒檢查一次 `backend.is_alive()`，以及（使用實體網卡時）該網卡是否仍存在。失敗就收掉所有監聽。
+- **自動重連**：控制迴圈保留目前連線所用的 `ConnectRequest`（含密碼，只在記憶體）。健康檢查失敗且 `auto_reconnect` 開啟時進入 `reconnect()`：
+  依 `RECONNECT_DELAYS`（3、10、30、60 秒）等待後呼叫與首次連線相同的 `establish()`，最多 4 次。
+  `VpnError::is_retryable()` 為假的錯誤（`Auth`、`InvalidConfig`、`Unsupported`）立刻放棄，避免反覆送出被拒的帳密導致 IP 被封鎖。
+  等待與連線都和「等待取消指令」放在同一個 `select!`，所以隨時可以取消。使用者主動中斷時會清掉保留的請求，不會重連。
 - **收尾**：`teardown` 先停監聽（釋放 Socket），再呼叫後端的 `disconnect`。視窗關閉時 `on_exit` 會送 `Shutdown` 並 `join` 背景執行緒，確保不留下子程序。
 
 ## 3. 模組說明
@@ -188,7 +196,10 @@ sequenceDiagram
 
 **PPP 協商策略**：LCP 只接受 MRU、Async-Map、Magic-Number，其餘選項（認證、欄位壓縮）一律回絕，因為認證已在 HTTPS 階段完成；IPCP 送出位址 `0.0.0.0`，由伺服器以 Nak 告知分配的位址。不支援的協定（IPv6CP、CCP）以 LCP Protocol-Reject 回絕。
 
-**保活**：每 10 秒送 LCP Echo-Request；45 秒內沒有收到任何封包就判定通道中斷。
+**保活與延遲**：每 5 秒送 LCP Echo-Request；30 秒內沒有收到任何封包就判定通道中斷。
+Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-Reply 時算出來回延遲並寫入共用狀態（狀態列顯示）。
+`LatencyJudge` 負責判斷：延遲連續 3 次超過 `latency_limit_ms` 就結束通道（原因會寫入 Log），再由健康檢查與自動重連接手；上限為 0 時不判斷。
+逾時未回覆的 Echo 以「已等待的時間」計入。注意 Echo-Reply 與資料共用同一條 TLS 連線，大量傳輸時量到的延遲會偏高。
 
 **網路堆疊的結構**：一個工作獨占 smoltcp 的 `Interface` 與 `SocketSet`。轉發層呼叫 `connect` 取得 `VirtualStream`，雙方用有界通道交換位元組，並以 `Notify` 互相喚醒。
 
@@ -273,6 +284,7 @@ cargo test
 | 範圍 | 測試內容 |
 | --- | --- |
 | `fortissl::ppp` | 框架編解碼；模擬 FortiGate 的 LCP／IPCP 協商直到取得位址；Echo 回覆與 Protocol-Reject |
+| `fortissl`（`LatencyJudge`） | 連續超過上限才判定異常；上限為 0 時不判斷 |
 | `fortissl::http` | 表單編碼、Cookie 擷取、指紋解析、chunked 解碼、設定 XML 解析、登入回應摘要 |
 | `fortissl::netstack` | 以另一個 smoltcp 介面當對端，1 MB 資料來回一致並正常關閉；連線被拒 |
 | `listener` | port forward 雙向轉發與埠釋放；SOCKS5 的 IPv4／網域名稱目標與不支援的指令 |
@@ -292,4 +304,3 @@ $env:RUSTVPN_TEST_HOST = "vpn.example.com"; cargo test -- --ignored live_gateway
 | UDP 轉發 | 不支援 | SOCKS5 UDP ASSOCIATE ＋ smoltcp UDP socket |
 | 依應用程式自動分流 | 僅預留介面 | 實作 `ProcessInterceptor` |
 | IPv6 | 不支援 | — |
-| 斷線自動重連 | 無，需手動重新連線 | 在控制迴圈加入重試策略 |

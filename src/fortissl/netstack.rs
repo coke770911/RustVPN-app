@@ -474,8 +474,8 @@ mod tests {
 
     use super::*;
 
-    const SERVER_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
-    const CLIENT_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+    const SERVER_IP: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 1);
+    const CLIENT_IP: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 2);
     const ECHO_PORT: u16 = 7;
 
     /// 模擬通道另一端的主機：另一個 smoltcp 介面，在 7 號埠回聲。

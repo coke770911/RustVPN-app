@@ -324,22 +324,22 @@ pub async fn login(
         return Ok(cookies);
     }
     if response.body.contains("tokeninfo=") {
-        return Err(VpnError::Backend(
+        return Err(VpnError::Auth(
             "這個帳號需要雙因子驗證碼（FortiToken／簡訊／Email），目前版本尚未支援".to_owned(),
         ));
     }
     if response.body.to_ascii_lowercase().contains("saml") {
-        return Err(VpnError::Backend(
+        return Err(VpnError::Auth(
             "伺服器要求 SAML 單一登入，目前版本尚未支援".to_owned(),
         ));
     }
     if response.status == 403 {
-        return Err(VpnError::Backend(
+        return Err(VpnError::Auth(
             "伺服器暫時封鎖了這個 IP（通常是連續登入失敗造成），請等幾分鐘再試，期間不要重複按連線"
                 .to_owned(),
         ));
     }
-    Err(VpnError::Backend(format!(
+    Err(VpnError::Auth(format!(
         "認證失敗：帳號或密碼錯誤，或此帳號沒有 SSL VPN 權限（HTTP {}，伺服器回應：{}）。\
          注意：連續失敗會讓伺服器暫時封鎖這個 IP",
         response.status,
@@ -517,10 +517,10 @@ mod tests {
             decode_chunked(b"5\r\nhello\r\n3\r\nvpn\r\n0\r\n\r\n"),
             b"hellovpn"
         );
-        let xml: &str = r#"<sslvpn-tunnel ver="2"><ipv4><dns ip="10.0.0.53" /><assigned-addr ipv4="10.212.134.200" />
-            <split-tunnel-info><addr ip="192.168.1.0" mask="255.255.255.0" /></split-tunnel-info></ipv4></sslvpn-tunnel>"#;
+        let xml: &str = r#"<sslvpn-tunnel ver="2"><ipv4><dns ip="198.51.100.53" /><assigned-addr ipv4="198.51.100.200" />
+            <split-tunnel-info><addr ip="192.0.2.0" mask="255.255.255.0" /></split-tunnel-info></ipv4></sslvpn-tunnel>"#;
         let config: TunnelConfig = parse_config(xml);
-        assert_eq!(config.assigned_ip.as_deref(), Some("10.212.134.200"));
-        assert_eq!(config.split_routes, vec!["192.168.1.0/255.255.255.0"]);
+        assert_eq!(config.assigned_ip.as_deref(), Some("198.51.100.200"));
+        assert_eq!(config.split_routes, vec!["192.0.2.0/255.255.255.0"]);
     }
 }

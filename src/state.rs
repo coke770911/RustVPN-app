@@ -14,7 +14,15 @@ const MAX_LOG_LINES: usize = 1000;
 pub enum ConnStatus {
     Disconnected,
     Connecting,
-    Connected { ip: Ipv4Addr, interface: String },
+    /// 斷線後自動重新連線中（第 attempt 次，最多 max 次）。
+    Reconnecting {
+        attempt: u32,
+        max: u32,
+    },
+    Connected {
+        ip: Ipv4Addr,
+        interface: String,
+    },
     Failed(String),
 }
 
@@ -43,6 +51,8 @@ pub struct AppState {
     pub logs: VecDeque<LogLine>,
     /// 規則 id → 監聽狀態；沒有項目代表未啟動。
     pub listeners: HashMap<u64, ListenerStatus>,
+    /// VPN 通道最近一次量到的來回延遲（毫秒）；沒有量測值時為 `None`。
+    pub latency_ms: Option<u32>,
 }
 
 pub struct Shared {
@@ -59,6 +69,7 @@ impl Shared {
                 status: ConnStatus::Disconnected,
                 logs: VecDeque::new(),
                 listeners: HashMap::new(),
+                latency_ms: None,
             }),
             ctx,
         })
@@ -72,7 +83,19 @@ impl Shared {
     }
 
     pub fn set_status(&self, status: ConnStatus) {
-        self.lock().status = status;
+        {
+            let mut state: MutexGuard<'_, AppState> = self.lock();
+            // 離開已連線狀態時，舊的延遲量測值就不再有意義。
+            if !matches!(status, ConnStatus::Connected { .. }) {
+                state.latency_ms = None;
+            }
+            state.status = status;
+        }
+        self.ctx.request_repaint();
+    }
+
+    pub fn set_latency(&self, latency_ms: u32) {
+        self.lock().latency_ms = Some(latency_ms);
         self.ctx.request_repaint();
     }
 

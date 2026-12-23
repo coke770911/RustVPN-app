@@ -308,7 +308,7 @@ impl VpnApp {
     fn submit_connect(&mut self, status: &ConnStatus) {
         if matches!(
             status,
-            ConnStatus::Connecting | ConnStatus::Connected { .. }
+            ConnStatus::Connecting | ConnStatus::Reconnecting { .. } | ConnStatus::Connected { .. }
         ) {
             return;
         }
@@ -358,7 +358,7 @@ impl VpnApp {
     fn ui_connect(&mut self, ui: &mut egui::Ui, status: &ConnStatus) {
         let busy: bool = matches!(
             status,
-            ConnStatus::Connecting | ConnStatus::Connected { .. }
+            ConnStatus::Connecting | ConnStatus::Reconnecting { .. } | ConnStatus::Connected { .. }
         );
         let mut submit: bool = false;
 
@@ -432,14 +432,29 @@ impl VpnApp {
                     ui.label("VPN 網卡提示");
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.interface_hint)
-                            .hint_text("留空自動偵測；可填網卡名稱或 IP 前綴，如 10.212.")
+                            .hint_text("留空自動偵測；可填網卡名稱或 IP 前綴，如 198.51.100.")
                             .desired_width(320.0),
                     );
                     ui.end_row();
                     }
 
+                    ui.label("");
+                    ui.checkbox(&mut profile.auto_reconnect, "斷線自動重新連線（最多 4 次）");
+                    ui.end_row();
+
                     match profile.backend {
                         BackendKind::FortiSsl => {
+                            ui.label("延遲上限");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut profile.latency_limit_ms)
+                                        .range(0..=60_000)
+                                        .speed(50)
+                                        .suffix(" ms"),
+                                );
+                                ui.weak("連續 3 次超過就視為連線異常；0＝只顯示、不判斷");
+                            });
+                            ui.end_row();
                             ui.label("Realm");
                             ui.add(
                                 egui::TextEdit::singleline(&mut profile.realm)
@@ -850,9 +865,17 @@ impl eframe::App for VpnApp {
         }
 
         // 每一幀先取一份快照，之後的繪製不再持有狀態鎖。
-        let (status, listeners): (ConnStatus, HashMap<u64, ListenerStatus>) = {
+        let (status, listeners, latency_ms): (
+            ConnStatus,
+            HashMap<u64, ListenerStatus>,
+            Option<u32>,
+        ) = {
             let state = self.shared.lock();
-            (state.status.clone(), state.listeners.clone())
+            (
+                state.status.clone(),
+                state.listeners.clone(),
+                state.latency_ms,
+            )
         };
 
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
@@ -884,6 +907,13 @@ impl eframe::App for VpnApp {
                     status_light(ui, COLOR_IDLE);
                     ui.label("已斷線");
                 }
+                ConnStatus::Reconnecting { attempt, max } => {
+                    status_light(ui, COLOR_BUSY);
+                    ui.label(format!(
+                        "連線中斷，自動重新連線中（第 {attempt}/{max} 次）…"
+                    ));
+                    ui.spinner();
+                }
                 ConnStatus::Connecting => {
                     status_light(ui, COLOR_BUSY);
                     ui.label("連線中…");
@@ -892,6 +922,16 @@ impl eframe::App for VpnApp {
                 ConnStatus::Connected { ip, interface } => {
                     status_light(ui, COLOR_OK);
                     ui.label(format!("已連線　VPN IP：{ip}　網卡：{interface}"));
+                    if let Some(latency) = latency_ms {
+                        // 延遲燈號：150 ms 以內順暢、500 ms 以內尚可、以上明顯卡頓。
+                        let color: egui::Color32 = match latency {
+                            0..=150 => COLOR_OK,
+                            151..=500 => COLOR_BUSY,
+                            _ => COLOR_ERROR,
+                        };
+                        ui.colored_label(color, format!("延遲 {latency} ms"))
+                            .on_hover_text("VPN 通道的來回延遲，每 5 秒量測一次");
+                    }
                 }
                 ConnStatus::Failed(reason) => {
                     status_light(ui, COLOR_ERROR);
