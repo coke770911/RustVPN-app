@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.11`
+目前版本：`0.1.12`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -273,9 +273,11 @@ cargo build --release --features uac-manifest
 | WinRM 範例 | `127.0.0.1:15985` | 5985 |
 | WinRM HTTPS 範例 | `127.0.0.1:15986` | 5986 |
 | FTP 範例 | `127.0.0.1:10021` | 21 |
+| SQL Server 範例 | `127.0.0.1:11433` | 1433 |
+| PostgreSQL 範例 | `127.0.0.1:15432` | 5432 |
 | 本地 SOCKS5 | `127.0.0.1:1080` | 由用戶端指定 |
 
-從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM／FTP 範例會自動補上，目標主機沿用你第一筆轉發規則的主機。
+從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM／FTP／SQL Server／PostgreSQL 範例會自動補上，目標主機沿用你第一筆轉發規則的主機。
 
 RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`），不是直接連目標主機。
 

@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 use crate::listener::ftp::FTP_PORT;
 
 /// 設定檔格式版本，未來欄位有破壞性變更時遞增。
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
 /// 預設範例規則使用的服務埠。
 const SSH_PORT: u16 = 22;
 const HTTP_PORT: u16 = 80;
 const HTTPS_PORT: u16 = 443;
 const WINRM_HTTP_PORT: u16 = 5985;
 const WINRM_HTTPS_PORT: u16 = 5986;
+const SQL_SERVER_PORT: u16 = 1433;
+const POSTGRESQL_PORT: u16 = 5432;
 /// 範例規則的目標主機（保留給文件使用的位址，使用者要改成自己的主機）。
 const EXAMPLE_TARGET: &str = "192.0.2.10";
 
@@ -33,13 +35,15 @@ pub struct AppConfig {
 
 /// 預設附帶的服務範例：（規則名稱、目標埠、建議的本地監聽埠、從哪個設定檔版本開始附帶）。
 /// 本地埠避開瀏覽器封鎖的埠（例如 10080）。
-const SERVICE_EXAMPLES: [(&str, u16, u16, u32); 6] = [
+const SERVICE_EXAMPLES: [(&str, u16, u16, u32); 8] = [
     ("SSH 範例", SSH_PORT, 10022, 2),
     ("HTTP 範例", HTTP_PORT, 18080, 2),
     ("HTTPS 範例", HTTPS_PORT, 18443, 2),
     ("WinRM 範例", WINRM_HTTP_PORT, 15985, 3),
     ("WinRM HTTPS 範例", WINRM_HTTPS_PORT, 15986, 3),
     ("FTP 範例", FTP_PORT, 10021, 4),
+    ("SQL Server 範例", SQL_SERVER_PORT, 11433, 5),
+    ("PostgreSQL 範例", POSTGRESQL_PORT, 15432, 5),
 ];
 
 /// 範例轉發規則：本機 `listen_port` → 經 VPN → `target_host:target_port`。
@@ -308,7 +312,7 @@ impl AppConfig {
 
     /// 把舊版設定檔升級到目前的版本。
     ///
-    /// 補上舊版之後才加入的範例規則（版本 2：SSH、HTTP、HTTPS；版本 3：WinRM；版本 4：FTP）。
+    /// 補上舊版之後才加入的範例規則（版本 2：SSH、HTTP、HTTPS；版本 3：WinRM；版本 4：FTP；版本 5：SQL Server、PostgreSQL）。
     /// 已經有相同目標埠的轉發規則就不補；目標主機沿用第一條 port forward 規則的主機，
     /// 讓既有使用者不必重填。每個範例只在跨過它的版本時補一次，之後刪掉不會再長回來。
     fn migrate(&mut self) {
@@ -409,7 +413,17 @@ mod tests {
             ]
         );
         let ids: Vec<u64> = config.rules.iter().map(|rule| rule.id).collect();
-        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(targets[7], "192.0.2.10:1433");
+        assert_eq!(targets[8], "192.0.2.10:5432");
+        assert_eq!(
+            config.rules[8].kind.listen_endpoint(),
+            Some(("127.0.0.1", 15432))
+        );
+        assert_eq!(
+            config.rules[7].kind.listen_endpoint(),
+            Some(("127.0.0.1", 11433))
+        );
     }
 
     #[test]
@@ -423,8 +437,10 @@ mod tests {
         let mut config: AppConfig = serde_json::from_str(old).expect("舊版設定檔應可解析");
         config.migrate();
         assert_eq!(config.version, CONFIG_VERSION);
-        // 已有 443 的規則，所以補 SSH、HTTP、兩筆 WinRM 與 FTP
-        assert_eq!(config.rules.len(), 7);
+        // 已有 443 的規則，所以補 SSH、HTTP、兩筆 WinRM、FTP、SQL Server 與 PostgreSQL
+        assert_eq!(config.rules.len(), 9);
+        assert_eq!(config.rules[7].kind.target_text(), "198.51.100.7:1433");
+        assert_eq!(config.rules[8].kind.target_text(), "198.51.100.7:5432");
         assert_eq!(config.rules[6].kind.target_text(), "198.51.100.7:21");
         assert_eq!(config.rules[4].kind.target_text(), "198.51.100.7:5985");
         assert_eq!(
@@ -443,7 +459,7 @@ mod tests {
 
         // 再跑一次不會重複新增
         config.migrate();
-        assert_eq!(config.rules.len(), 7);
+        assert_eq!(config.rules.len(), 9);
     }
 
     #[test]
@@ -468,7 +484,9 @@ mod tests {
                 "198.51.100.7:22",
                 "198.51.100.7:5985",
                 "198.51.100.7:5986",
-                "198.51.100.7:21"
+                "198.51.100.7:21",
+                "198.51.100.7:1433",
+                "198.51.100.7:5432"
             ]
         );
         let text: String = serde_json::to_string(&config).expect("序列化");
@@ -481,6 +499,6 @@ mod tests {
         let mut config: AppConfig = AppConfig::default();
         config.version = 1;
         config.migrate();
-        assert_eq!(config.rules.len(), 8);
+        assert_eq!(config.rules.len(), 10);
     }
 }
