@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.8`
+目前版本：`0.1.9`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -162,7 +162,7 @@ pwsh -File scripts/build-user-guide-pdf.ps1
 | 流程 | 觸發時機 | 做什麼 |
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | 推送到 `main`、開 PR | 在 Windows、Linux、macOS 檢查格式、編譯（警告視為錯誤）、跑測試；另外掃描私有網段位址與不該進版控的檔案 |
-| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 在 Windows 跑測試、下載字型、打包安裝檔、把操作說明書轉成 PDF，建立 GitHub Release 並附上安裝檔、PDF 與 SHA-256 |
+| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 先在 Linux 與 macOS 跑測試並建置執行檔（macOS 為 Apple Silicon＋Intel 通用），再在 Windows 跑測試、下載字型、打包安裝檔、把操作說明書轉成 PDF，建立 GitHub Release 並附上 Windows 安裝檔、Linux／macOS 執行檔（`.tar.gz`）、PDF 與 SHA-256 |
 
 發布新版本不需要在自己的電腦打包。把 `Cargo.toml` 的版本號改好並推送到 `main` 之後，推送對應的標籤即可：
 

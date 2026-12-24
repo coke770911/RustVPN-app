@@ -29,7 +29,26 @@ RustVPN 是一個「只讓指定流量走 VPN」的 VPN 客戶端。連上 VPN �
 
 ### macOS／Linux
 
-目前沒有提供安裝檔，請依 [README](../README.md) 從原始碼建置。
+沒有安裝檔，Release 頁面提供免安裝的執行檔（`.tar.gz`）。這兩個平台的執行檔**只通過自動編譯與測試，尚未在實機上驗證**，遇到問題可以改依 [README](../README.md) 從原始碼建置。
+
+| 平台 | 檔案 | 需求 |
+| --- | --- | --- |
+| macOS | `RustVPN-<版本>-macos-universal.tar.gz` | macOS 11 以上，Apple Silicon 與 Intel 通用 |
+| Linux | `RustVPN-<版本>-linux-x86_64.tar.gz` | x86_64、glibc 2.35 以上（例如 Ubuntu 22.04、Debian 12），已安裝 OpenSSL 3、D-Bus 與圖形環境 |
+
+解壓縮後在終端機進入該資料夾執行：
+
+```
+./rustvpn-app
+```
+
+macOS 的執行檔沒有經過 Apple 公證，第一次執行前要先移除下載時加上的隔離標記：
+
+```
+xattr -d com.apple.quarantine rustvpn-app
+```
+
+縮到系統匣與「啟動 WinRM」只有 Windows 版提供。
 
 ## 2. 第一次連線
 
