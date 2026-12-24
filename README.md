@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.7`
+目前版本：`0.1.8`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -153,7 +153,9 @@ pwsh -File scripts/build-user-guide-pdf.ps1
 ```
 
 把 `docs/USER_GUIDE.md` 轉成 `dist/RustVPN-UserGuide-<版本>.pdf`。需要 PowerShell 7 與 Microsoft Edge 或 Google Chrome（用無頭模式列印）。
-有放字型檔時會內嵌進 PDF。發布時由 GitHub Actions 自動產生並附在 Release 上，平常不需要手動執行。
+有放字型檔時會內嵌進 PDF。粗體字要用真正的 Noto Sans TC Bold，請先執行 `pwsh -File scripts/fetch-font.ps1 -Bold`
+（下載 `assets/fonts/NotoSansTC-Bold.ttf`，只給 PDF 使用，不會內嵌進程式）；沒有這個檔案時粗體由一般字重加粗模擬。
+發布時由 GitHub Actions 自動產生並附在 Release 上，平常不需要手動執行。
 
 ### 自動化（GitHub Actions）
 

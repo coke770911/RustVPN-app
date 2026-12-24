@@ -63,10 +63,14 @@ jobs:
       - name: 下載字型
         shell: pwsh
         run: |
-          pwsh -File scripts/fetch-font.ps1
+          # -Bold：另外下載粗體字重，只給操作說明書 PDF 使用，不會內嵌進程式。
+          pwsh -File scripts/fetch-font.ps1 -Bold
           # 發布的安裝檔一定要內嵌字型，否則在沒有中文字型的電腦上會顯示異常。
           if (-not (Test-Path 'assets/fonts/NotoSansTC-Regular.ttf')) {
             throw '字型下載失敗，中止發布'
+          }
+          if (-not (Test-Path 'assets/fonts/NotoSansTC-Bold.ttf')) {
+            throw '粗體字型下載失敗，中止發布'
           }
 
       - name: 安裝 Inno Setup

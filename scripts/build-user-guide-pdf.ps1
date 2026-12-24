@@ -3,7 +3,8 @@
 #
 # 需求：PowerShell 7（內建 ConvertFrom-Markdown），以及 Microsoft Edge 或 Google Chrome（用無頭模式列印成 PDF）。
 # 有 assets/fonts/NotoSansTC-Regular.ttf 時會內嵌該字型，任何電腦開啟都能正確顯示中文；
-# 沒有時改用系統的中文字型。
+# 沒有時改用系統的中文字型。另有 assets/fonts/NotoSansTC-Bold.ttf 時粗體字用真正的粗體字重
+# （scripts/fetch-font.ps1 -Bold 會下載），沒有時由一般字重加粗模擬。
 #
 # 檔名使用英數字：GitHub Release 的附件檔名不支援中文。
 $ErrorActionPreference = 'Stop'
@@ -52,10 +53,17 @@ if ($repo) {
 }
 
 $fontPath = Join-Path $root 'assets/fonts/NotoSansTC-Regular.ttf'
+$boldPath = Join-Path $root 'assets/fonts/NotoSansTC-Bold.ttf'
 $fontFace = ''
 if (Test-Path $fontPath) {
     $fontUri = ([System.Uri](Resolve-Path $fontPath).Path).AbsoluteUri
-    $fontFace = "@font-face { font-family: 'Guide Sans'; src: url('$fontUri'); }"
+    $fontFace = "@font-face { font-family: 'Guide Sans'; font-weight: 400; src: url('$fontUri'); }"
+    if (Test-Path $boldPath) {
+        $boldUri = ([System.Uri](Resolve-Path $boldPath).Path).AbsoluteUri
+        $fontFace += "`n@font-face { font-family: 'Guide Sans'; font-weight: 700; src: url('$boldUri'); }"
+    } else {
+        Write-Warning '未找到 assets/fonts/NotoSansTC-Bold.ttf，PDF 的粗體字由一般字重加粗模擬（執行 scripts/fetch-font.ps1 -Bold 可下載）。'
+    }
 } else {
     Write-Warning '未找到 assets/fonts/NotoSansTC-Regular.ttf，PDF 改用系統的中文字型。'
 }
@@ -78,7 +86,7 @@ h1, h2, h3 { break-after: avoid; }
 table { border-collapse: collapse; width: 100%; margin: 10px 0; break-inside: avoid; }
 th, td { border: 1px solid #d0d7de; padding: 5px 8px; text-align: left; vertical-align: top; }
 th { background: #f6f8fa; }
-code { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9.5pt;
+code { font-family: Consolas, 'Cascadia Mono', 'Guide Sans', monospace; font-size: 9.5pt;
        background: #f6f8fa; padding: 1px 4px; border-radius: 3px; }
 pre { background: #f6f8fa; padding: 10px 12px; border-radius: 4px; white-space: pre-wrap;
       word-break: break-all; break-inside: avoid; }
