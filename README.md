@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.10`
+目前版本：`0.1.11`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -64,10 +64,6 @@ RustVPN-app/
    └─ platform/
       ├─ mod.rs              隱藏主控台視窗的 Command（CREATE_NO_WINDOW）
       ├─ privilege.rs        Administrator / root 權限判斷
-      ├─ rdp.rs              一鍵啟動 RDP（mstsc / Windows App / xfreerdp…）
-      ├─ ssh.rs              一鍵開啟 SSH 終端機
-      ├─ web.rs              以預設瀏覽器開啟轉發的網頁
-      ├─ winrm.rs            一鍵開啟 WinRM（PowerShell 遠端）工作階段
       └─ tray.rs             系統匣圖示（Windows：最小化時縮到系統匣）
 ```
 
@@ -257,7 +253,7 @@ cargo build --release --features uac-manifest
 
 | 類型 | 說明 |
 | --- | --- |
-| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。每列的按鈕依目標埠而定：22 為「啟動 SSH」、5985／5986 為「啟動 WinRM」、21 為「開啟 FTP」、80／443 為「開啟網頁」，其餘為「啟動 RDP」。目標埠為 21 時會另外處理 FTP 被動模式的資料連線。 |
+| `port_forward` | 本地 Port → 經 VPN → 固定目標，例如 `127.0.0.1:13389` → `192.0.2.10:3389`。程式只負責轉發，不會替你開啟遠端桌面、終端機或瀏覽器，請自己用對應的工具連到本地監聽位址。目標埠為 21 時會另外處理 FTP 被動模式的資料連線。 |
 | `socks5_proxy` | 本地 SOCKS5（無認證、CONNECT、IPv4／網域名稱），例如 `127.0.0.1:1080`；連進來的流量一律從 VPN 網卡送出。 |
 | `process_rule` | **預留**：只保存設定，尚未生效。待實作 `ProcessInterceptor`（WinDivert / ProxiFyre 等）。 |
 
@@ -316,7 +312,7 @@ curl.exe --socks5 127.0.0.1:1080 https://api.ipify.org
       "target_host": "192.0.2.10", "target_port": 3389 },
     { "id": 2, "name": "SSH 範例", "enabled": true, "type": "port_forward",
       "listen_host": "127.0.0.1", "listen_port": 10022,
-      "target_host": "192.0.2.10", "target_port": 22, "login_user": "your.account" },
+      "target_host": "192.0.2.10", "target_port": 22 },
     { "id": 8, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",
       "listen_host": "127.0.0.1", "listen_port": 1080 },
     { "id": 9, "name": "mstsc", "enabled": false, "type": "process_rule",

@@ -2,6 +2,7 @@
 //!
 //! 這些連線都是一般的對外連線（走系統預設路由，也就是 ISP），目的地是 VPN 閘道本身。
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -12,6 +13,10 @@ use tokio_native_tls::TlsStream;
 use crate::vpn_manager::VpnError;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// 單一位址的 TCP 連線時限。比整體時限短，某個位址不通時還有時間試下一個。
+const ADDRESS_TIMEOUT: Duration = Duration::from_secs(8);
+/// 最多嘗試幾個位址，避免名稱解析出很多筆時等太久。
+const MAX_ADDRESSES: usize = 4;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const USER_AGENT: &str = "Mozilla/5.0 SV1";
 
@@ -62,17 +67,57 @@ fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-async fn tls_handshake(gateway: &Gateway, accept_any_cert: bool) -> Result<Tls, String> {
-    let tcp: TcpStream = match tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        TcpStream::connect((gateway.host.as_str(), gateway.port)),
-    )
-    .await
-    {
-        Ok(Ok(tcp)) => tcp,
-        Ok(Err(err)) => return Err(format!("無法連線到 {}：{err}", gateway.authority())),
-        Err(_) => return Err(format!("連線 {} 逾時", gateway.authority())),
+/// 決定嘗試連線的順序：IPv4 在前、IPv6 在後（各自維持解析結果的順序），最多取 `MAX_ADDRESSES` 個。
+///
+/// macOS 與 Linux 的名稱解析常把 IPv6 排在前面；所在網路的 IPv6 不通時，
+/// 連線會一直卡在那個位址直到逾時，輪不到其實可以連的 IPv4。
+fn order_addresses(resolved: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let (v4, v6): (Vec<SocketAddr>, Vec<SocketAddr>) =
+        resolved.into_iter().partition(SocketAddr::is_ipv4);
+    v4.into_iter().chain(v6).take(MAX_ADDRESSES).collect()
+}
+
+/// 解析閘道名稱並逐一嘗試連線，每個位址各有時限。
+/// 失敗訊息會列出每個試過的位址與原因，方便判斷是哪一段不通。
+async fn tcp_connect(gateway: &Gateway) -> Result<TcpStream, String> {
+    let lookup = tokio::net::lookup_host((gateway.host.as_str(), gateway.port));
+    let resolved: Vec<SocketAddr> = match tokio::time::timeout(CONNECT_TIMEOUT, lookup).await {
+        Ok(Ok(addresses)) => addresses.collect(),
+        Ok(Err(err)) => {
+            return Err(format!(
+                "無法解析主機名稱 {}：{err}。請檢查伺服器名稱與 DNS",
+                gateway.host
+            ))
+        }
+        Err(_) => {
+            return Err(format!(
+                "解析主機名稱 {} 逾時，請檢查 DNS 設定",
+                gateway.host
+            ))
+        }
     };
+    let candidates: Vec<SocketAddr> = order_addresses(resolved);
+    if candidates.is_empty() {
+        return Err(format!("主機名稱 {} 沒有可用的位址", gateway.host));
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+    for address in candidates {
+        match tokio::time::timeout(ADDRESS_TIMEOUT, TcpStream::connect(address)).await {
+            Ok(Ok(tcp)) => return Ok(tcp),
+            Ok(Err(err)) => failures.push(format!("{address}：{err}")),
+            Err(_) => failures.push(format!("{address}：逾時")),
+        }
+    }
+    Err(format!(
+        "無法連線到 {}（{}）。請確認連接埠正確，以及這台電腦所在的網路連得到 VPN 伺服器",
+        gateway.authority(),
+        failures.join("；")
+    ))
+}
+
+async fn tls_handshake(gateway: &Gateway, accept_any_cert: bool) -> Result<Tls, String> {
+    let tcp: TcpStream = tcp_connect(gateway).await?;
     tcp.set_nodelay(true).map_err(|err| err.to_string())?;
 
     let mut builder: native_tls::TlsConnectorBuilder = native_tls::TlsConnector::builder();
@@ -501,6 +546,29 @@ mod tests {
         assert_eq!(session_cookies(&ok), Some("SVPNCOOKIE=abc123".to_owned()));
         let failed: Vec<String> = vec!["SVPNCOOKIE=; path=/; expires=Sun, 11 Mar 1984".to_owned()];
         assert_eq!(session_cookies(&failed), None);
+    }
+
+    #[test]
+    fn orders_ipv4_before_ipv6_and_limits_count() {
+        let parse = |text: &str| -> SocketAddr { text.parse().unwrap() };
+        let resolved: Vec<SocketAddr> = vec![
+            parse("[2001:db8::1]:443"),
+            parse("192.0.2.1:443"),
+            parse("[2001:db8::2]:443"),
+            parse("192.0.2.2:443"),
+            parse("[2001:db8::3]:443"),
+        ];
+        let ordered: Vec<SocketAddr> = order_addresses(resolved);
+        assert_eq!(
+            ordered,
+            vec![
+                parse("192.0.2.1:443"),
+                parse("192.0.2.2:443"),
+                parse("[2001:db8::1]:443"),
+                parse("[2001:db8::2]:443"),
+            ]
+        );
+        assert!(order_addresses(Vec::new()).is_empty());
     }
 
     #[test]

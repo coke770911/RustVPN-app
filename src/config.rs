@@ -9,12 +9,15 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::listener::ftp::FTP_PORT;
-use crate::platform::ssh::SSH_PORT;
-use crate::platform::web::{HTTPS_PORT, HTTP_PORT};
-use crate::platform::winrm::{WINRM_HTTPS_PORT, WINRM_HTTP_PORT};
 
 /// 設定檔格式版本，未來欄位有破壞性變更時遞增。
 pub const CONFIG_VERSION: u32 = 4;
+/// 預設範例規則使用的服務埠。
+const SSH_PORT: u16 = 22;
+const HTTP_PORT: u16 = 80;
+const HTTPS_PORT: u16 = 443;
+const WINRM_HTTP_PORT: u16 = 5985;
+const WINRM_HTTPS_PORT: u16 = 5986;
 /// 範例規則的目標主機（保留給文件使用的位址，使用者要改成自己的主機）。
 const EXAMPLE_TARGET: &str = "192.0.2.10";
 
@@ -56,7 +59,6 @@ fn example_rule(
             listen_port,
             target_host: target_host.to_owned(),
             target_port,
-            login_user: String::new(),
         },
     }
 }
@@ -219,9 +221,6 @@ pub enum RuleKind {
         listen_port: u16,
         target_host: String,
         target_port: u16,
-        /// 「啟動 SSH」／「啟動 WinRM」使用的登入帳號；留空時由用戶端程式自行決定或詢問。
-        #[serde(default, alias = "ssh_user", skip_serializing_if = "String::is_empty")]
-        login_user: String,
     },
     /// 第二階段：本地 SOCKS5 Proxy，所有連線一律從 VPN 網卡送出。
     Socks5Proxy {
@@ -448,8 +447,9 @@ mod tests {
     }
 
     #[test]
-    fn migration_from_version_2_only_adds_newer_examples_and_reads_old_field_name() {
+    fn migration_from_version_2_only_adds_newer_examples_and_ignores_removed_field() {
         // 版本 2 的使用者把 HTTP 範例刪掉了：升級時不可以再補回來。
+        // 舊版的登入帳號欄位（ssh_user／login_user）已移除，讀到時直接忽略。
         let old: &str = r#"{"version":2,"profile":{},"rules":[
             {"id":1,"name":"SSH","enabled":true,"type":"port_forward",
              "listen_host":"127.0.0.1","listen_port":10022,"target_host":"198.51.100.7","target_port":22,
@@ -471,10 +471,9 @@ mod tests {
                 "198.51.100.7:21"
             ]
         );
-        match &config.rules[0].kind {
-            RuleKind::PortForward { login_user, .. } => assert_eq!(login_user, "your.account"),
-            other => panic!("非預期的規則：{other:?}"),
-        }
+        let text: String = serde_json::to_string(&config).expect("序列化");
+        assert!(!text.contains("ssh_user"));
+        assert!(!text.contains("login_user"));
     }
 
     #[test]
@@ -483,12 +482,5 @@ mod tests {
         config.version = 1;
         config.migrate();
         assert_eq!(config.rules.len(), 8);
-    }
-
-    #[test]
-    fn empty_login_user_is_not_written_to_config() {
-        let text: String = serde_json::to_string(&AppConfig::default()).expect("序列化");
-        assert!(!text.contains("login_user"));
-        assert!(!text.contains("ssh_user"));
     }
 }

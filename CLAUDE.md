@@ -104,7 +104,7 @@ pwsh -File scripts/build-installer.ps1
 | `src/fortissl/` | 內建 FortiGate SSL VPN（HTTP 登入、PPP、使用者空間網路堆疊） |
 | `src/interface_proxy.rs` | 網卡偵測、`Outbound` |
 | `src/listener/` | port forward、SOCKS5、`ProcessInterceptor` |
-| `src/platform/` | 平台相依：RDP、權限、系統匣 |
+| `src/platform/` | 平台相依：權限、系統匣 |
 | `installer/`、`scripts/` | 安裝檔腳本、建置與字型下載腳本 |
 | `.github/workflows/` | GitHub Actions：CI 與發布流程 |
 | `docs/` | 操作說明書、架構文件、規劃文件 |

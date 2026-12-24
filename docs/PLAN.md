@@ -31,7 +31,6 @@
 - 桌面 GUI（eframe／egui），單視窗、分頁式介面。
 - VPN 連線管理：內建 FortiGate SSL VPN，以及呼叫外部程式或借用既有網卡的後端。
 - 流量轉發：本地 port forward、本地 SOCKS5。
-- 一鍵啟動遠端桌面用戶端、SSH 終端機、WinRM 工作階段，以及用瀏覽器開啟轉發的網頁。
 - 密碼安全儲存、設定檔管理。
 - Windows 安裝檔。
 
@@ -53,7 +52,7 @@
 | `VpnBackend` 抽象 | 偵測既有網卡、`rasdial`、`openfortivpn`、自訂 CLI |
 | 來源位址綁定 | `socket2` 綁定 VPN 網卡 IP，Linux／macOS 加綁介面 |
 | port forward | 本地埠對應到 VPN 內的固定目標 |
-| RDP 啟動 | Windows `mstsc`、macOS Windows App、Linux `xfreerdp`／`remmina` |
+| 不啟動外部程式 | 只做連接埠轉發；遠端桌面、SSH、瀏覽器等由使用者自己開啟（0.1.11 起移除快捷按鈕，各平台行為一致） |
 | 介面 | 連線頁籤（表單、狀態燈號、即時 Log）、規則頁籤（表格與編輯） |
 
 ### 第二階段：通用代理與內建連線（已完成）
@@ -146,4 +145,5 @@
 | 0.1.8 | 操作說明書 PDF 的粗體字與程式碼區塊內的中文改用 Noto Sans TC（發布流程另外下載粗體字重） |
 | 0.1.9 | Release 另外附上 Linux（x86_64）與 macOS（通用）執行檔 |
 | 0.1.10 | macOS 改為打包成 `RustVPN.app`，Linux 加上 `.deb` 套件；發布流程可手動試跑（只打包不發布） |
+| 0.1.11 | 移除所有平台的快捷啟動按鈕（RDP、SSH、WinRM、網頁、FTP）與登入帳號欄位，只做連接埠轉發；連線到閘道失敗時列出實際嘗試的位址，多個位址時 IPv4 優先 |
 | 0.1.3 | 斷線自動重連、延遲顯示與判斷、專案代理規則、規劃文件；範例位址改用文件專用的保留位址 |

@@ -9,9 +9,8 @@ use crate::config::{
     AppConfig, BackendKind, ProcessAction, ProcessMatch, Rule, RuleKind, VpnProfile,
 };
 use crate::credentials;
-use crate::listener::ftp::FTP_PORT;
+use crate::platform::privilege;
 use crate::platform::tray::Tray;
-use crate::platform::{privilege, rdp, ssh, web, winrm};
 use crate::runtime::{BackendHandle, UiCommand};
 use crate::state::{format_mb, ConnStatus, ListenerStatus, LogLevel, Shared, SharedHandle};
 use crate::vpn_manager::ConnectRequest;
@@ -126,7 +125,6 @@ struct RuleDraft {
     listen_port: u16,
     target_host: String,
     target_port: u16,
-    login_user: String,
     process_name: String,
 }
 
@@ -141,7 +139,6 @@ impl RuleDraft {
             listen_port: 13389,
             target_host: String::new(),
             target_port: 3389,
-            login_user: String::new(),
             process_name: String::new(),
         }
     }
@@ -157,10 +154,8 @@ impl RuleDraft {
                 listen_port,
                 target_host,
                 target_port,
-                login_user,
             } => {
                 draft.kind = DraftKind::PortForward;
-                draft.login_user = login_user.clone();
                 draft.listen_host = listen_host.clone();
                 draft.listen_port = *listen_port;
                 draft.target_host = target_host.clone();
@@ -196,19 +191,11 @@ impl RuleDraft {
                 if listen_host.is_empty() || target_host.is_empty() {
                     return Err("請填寫監聽位址與目標主機".to_owned());
                 }
-                // 登入帳號只對 SSH 與 WinRM 有意義；改成其他埠就清掉。
-                let login_user: String = if uses_login_user(self.target_port) {
-                    self.login_user.trim().to_owned()
-                } else {
-                    String::new()
-                };
-                ssh::validate_user(&login_user)?;
                 Ok(RuleKind::PortForward {
                     listen_host,
                     listen_port: self.listen_port,
                     target_host,
                     target_port: self.target_port,
-                    login_user,
                 })
             }
             DraftKind::Socks5Proxy => {
@@ -234,19 +221,9 @@ impl RuleDraft {
     }
 }
 
-/// 目標埠是否屬於會用到「登入帳號」的服務（SSH、WinRM）。
-fn uses_login_user(target_port: u16) -> bool {
-    target_port == ssh::SSH_PORT || winrm::tls_for(target_port).is_some()
-}
-
 /// 規則表格內的按鈕動作（在表格畫完之後才處理，避免邊走訪邊修改）。
 enum RuleAction {
     Toggled,
-    LaunchRdp(String, u16),
-    LaunchSsh(String, u16, String),
-    OpenWeb(&'static str, String, u16),
-    /// 主機、埠、帳號、是否使用 TLS。
-    LaunchWinrm(String, u16, String, bool),
     Edit(usize),
     Delete(usize),
 }
@@ -707,53 +684,6 @@ impl VpnApp {
                                 None => ui.label("—"),
                             };
                             ui.horizontal(|ui| {
-                                if let (
-                                    RuleKind::PortForward {
-                                        target_port,
-                                        login_user,
-                                        ..
-                                    },
-                                    Some((host, port)),
-                                ) = (&rule.kind, &listen)
-                                {
-                                    // 依目標埠決定按鈕：SSH 開終端機、WinRM 開 PowerShell、80／443 開瀏覽器，其餘視為遠端桌面。
-                                    if *target_port == ssh::SSH_PORT {
-                                        if ui.button("啟動 SSH").clicked() {
-                                            action = Some(RuleAction::LaunchSsh(
-                                                host.clone(),
-                                                *port,
-                                                login_user.clone(),
-                                            ));
-                                        }
-                                    } else if let Some(use_tls) = winrm::tls_for(*target_port) {
-                                        if ui.button("啟動 WinRM").clicked() {
-                                            action = Some(RuleAction::LaunchWinrm(
-                                                host.clone(),
-                                                *port,
-                                                login_user.clone(),
-                                                use_tls,
-                                            ));
-                                        }
-                                    } else if *target_port == FTP_PORT {
-                                        if ui.button("開啟 FTP").clicked() {
-                                            action = Some(RuleAction::OpenWeb(
-                                                web::FTP_SCHEME,
-                                                host.clone(),
-                                                *port,
-                                            ));
-                                        }
-                                    } else if let Some(scheme) = web::scheme_for(*target_port) {
-                                        if ui.button("開啟網頁").clicked() {
-                                            action = Some(RuleAction::OpenWeb(
-                                                scheme,
-                                                host.clone(),
-                                                *port,
-                                            ));
-                                        }
-                                    } else if ui.button("啟動 RDP").clicked() {
-                                        action = Some(RuleAction::LaunchRdp(host.clone(), *port));
-                                    }
-                                }
                                 if ui.button("編輯").clicked() {
                                     action = Some(RuleAction::Edit(index));
                                 }
@@ -768,68 +698,6 @@ impl VpnApp {
 
         match action {
             Some(RuleAction::Toggled) => self.rules_changed(),
-            Some(RuleAction::LaunchRdp(host, port)) => {
-                // 監聽在 0.0.0.0 時，RDP 用戶端改連本機迴路位址。
-                let host: String = if host == "0.0.0.0" {
-                    "127.0.0.1".to_owned()
-                } else {
-                    host
-                };
-                match rdp::launch_rdp(&host, port) {
-                    Ok(()) => {
-                        self.notice = None;
-                        self.shared
-                            .info(format!("已啟動 RDP 用戶端 → {host}:{port}"));
-                    }
-                    Err(err) => self.notice = Some(err),
-                }
-            }
-            Some(RuleAction::LaunchWinrm(host, port, user, use_tls)) => {
-                // 監聽在 0.0.0.0 時，改連本機迴路位址。
-                let host: String = if host == "0.0.0.0" {
-                    "127.0.0.1".to_owned()
-                } else {
-                    host
-                };
-                match winrm::launch_winrm(&host, port, &user, use_tls) {
-                    Ok(()) => {
-                        self.notice = None;
-                        self.shared
-                            .info(format!("已開啟 WinRM 視窗 → {host}:{port}"));
-                    }
-                    Err(err) => self.notice = Some(err),
-                }
-            }
-            Some(RuleAction::OpenWeb(scheme, host, port)) => {
-                // 監聽在 0.0.0.0 時，瀏覽器改連本機迴路位址。
-                let host: String = if host == "0.0.0.0" {
-                    "127.0.0.1".to_owned()
-                } else {
-                    host
-                };
-                match web::open_local(scheme, &host, port) {
-                    Ok(url) => {
-                        self.notice = None;
-                        self.shared.info(format!("已開啟 {url}"));
-                    }
-                    Err(err) => self.notice = Some(err),
-                }
-            }
-            Some(RuleAction::LaunchSsh(host, port, user)) => {
-                // 監聽在 0.0.0.0 時，SSH 改連本機迴路位址。
-                let host: String = if host == "0.0.0.0" {
-                    "127.0.0.1".to_owned()
-                } else {
-                    host
-                };
-                match ssh::launch_ssh(&host, port, &user) {
-                    Ok(()) => {
-                        self.notice = None;
-                        self.shared.info(format!("已開啟 SSH 視窗 → {host}:{port}"));
-                    }
-                    Err(err) => self.notice = Some(err),
-                }
-            }
             Some(RuleAction::Edit(index)) => {
                 self.draft = self.config.rules.get(index).map(RuleDraft::from_rule);
                 self.notice = None;
@@ -907,15 +775,6 @@ impl VpnApp {
                             ui.add(egui::DragValue::new(&mut draft.target_port).range(1..=65535));
                         });
                         ui.end_row();
-                        if uses_login_user(draft.target_port) {
-                            ui.label("登入帳號");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut draft.login_user)
-                                    .hint_text("「啟動 SSH」／「啟動 WinRM」用的帳號，可留空")
-                                    .desired_width(240.0),
-                            );
-                            ui.end_row();
-                        }
                     }
                     if draft.kind == DraftKind::ProcessRule {
                         ui.label("執行檔名稱");

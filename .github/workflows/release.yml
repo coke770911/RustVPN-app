@@ -241,7 +241,7 @@ jobs:
             程式**沒有經過 Apple 公證**，第一次開啟前要先在終端機執行 ``xattr -dr com.apple.quarantine /Applications/RustVPN.app``。
           - Debian／Ubuntu（x86_64，Ubuntu 22.04、Debian 12 以上）：下載 ``rustvpn_$($env:VERSION)_amd64.deb``，執行 ``sudo apt install ./rustvpn_$($env:VERSION)_amd64.deb``，之後從應用程式選單開啟 RustVPN。
           - 其他 Linux 發行版（x86_64，glibc 2.35 以上）：``RustVPN-$($env:VERSION)-linux-x86_64.tar.gz`` 是免安裝的執行檔，解壓縮後執行 ``./rustvpn-app``；需要系統已安裝 OpenSSL 3、D-Bus 與圖形環境。
-          - 縮到系統匣與「啟動 WinRM」只有 Windows 版提供。
+          - 縮到系統匣只有 Windows 版提供。
 
           ## SHA-256
 
