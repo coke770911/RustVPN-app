@@ -1,6 +1,6 @@
 # RustVPN 分流客戶端
 
-目前版本：`0.1.9`
+目前版本：`0.1.10`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -36,7 +36,11 @@ RustVPN-app/
 ├─ assets/fonts/             放 Static 版 NotoSansTC-Regular.ttf
 ├─ scripts/
 │  ├─ fetch-font.ps1         自動下載字型
-│  └─ build-installer.ps1    建置 Windows 安裝檔
+│  ├─ build-installer.ps1    建置 Windows 安裝檔
+│  ├─ build-user-guide-pdf.ps1  操作說明書轉 PDF
+│  ├─ package-macos.sh       打包 macOS 的 RustVPN.app
+│  ├─ package-deb.sh         打包 Debian／Ubuntu 的 .deb
+│  └─ make-icon.py           產生打包用的圖示 PNG
 └─ src/
    ├─ main.rs                進入點、eframe 視窗設定
    ├─ app.rs                 egui 介面、setup_custom_fonts
@@ -146,6 +150,30 @@ pwsh -File scripts/build-installer.ps1
 產出 `dist/RustVPN-Setup-<版本>.exe`，版本號取自 `Cargo.toml`。預設為「只為目前使用者安裝」，不需要系統管理員權限。
 腳本會先執行 `cargo build --release` 再打包。安裝檔沒有數位簽章。
 
+### 製作 macOS 的 .app
+
+只能在 macOS 上執行（使用系統內建的 `sips`、`iconutil`、`codesign`、`ditto`，另外需要 `python3`）：
+
+```
+cargo build --release
+bash scripts/package-macos.sh <版本> target/release/rustvpn-app
+```
+
+產出 `dist/RustVPN-<版本>-macos-universal.zip`，解開就是 `RustVPN.app`。只有本機（ad-hoc）簽章、沒有 Apple 公證。
+這樣建出來的是目前這台電腦的架構；Apple Silicon＋Intel 通用版的做法見 `release.yml`（兩個目標各建一次再用 `lipo` 合併）。
+
+### 製作 Linux 的 .deb
+
+只能在 Debian／Ubuntu 系列上執行（需要 `dpkg-dev` 與 `python3`）：
+
+```
+cargo build --release
+bash scripts/package-deb.sh <版本> target/release/rustvpn-app
+```
+
+產出 `dist/rustvpn_<版本>_amd64.deb`，內含 `/usr/bin/rustvpn-app`、應用程式選單項目與圖示。
+套件能安裝的最舊系統取決於建置那台電腦的 glibc 版本，發布用的套件在 Ubuntu 22.04 上建置。
+
 ### 操作說明書 PDF
 
 ```powershell
@@ -162,7 +190,7 @@ pwsh -File scripts/build-user-guide-pdf.ps1
 | 流程 | 觸發時機 | 做什麼 |
 | --- | --- | --- |
 | [CI](.github/workflows/ci.yml) | 推送到 `main`、開 PR | 在 Windows、Linux、macOS 檢查格式、編譯（警告視為錯誤）、跑測試；另外掃描私有網段位址與不該進版控的檔案 |
-| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 先在 Linux 與 macOS 跑測試並建置執行檔（macOS 為 Apple Silicon＋Intel 通用），再在 Windows 跑測試、下載字型、打包安裝檔、把操作說明書轉成 PDF，建立 GitHub Release 並附上 Windows 安裝檔、Linux／macOS 執行檔（`.tar.gz`）、PDF 與 SHA-256 |
+| [Release](.github/workflows/release.yml) | 推送 `v<版本>` 標籤 | 先在 Linux 與 macOS 跑測試並打包（Linux：`.deb` 與 `.tar.gz`；macOS：Apple Silicon＋Intel 通用的 `RustVPN.app`），再在 Windows 跑測試、下載字型、打包安裝檔、把操作說明書轉成 PDF，建立 GitHub Release 並附上所有檔案與 SHA-256。也可以在 Actions 頁面手動執行，只打包不發布，用來檢查打包結果 |
 
 發布新版本不需要在自己的電腦打包。把 `Cargo.toml` 的版本號改好並推送到 `main` 之後，推送對應的標籤即可：
 

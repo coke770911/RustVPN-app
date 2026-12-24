@@ -1,6 +1,6 @@
 [package]
 name = "rustvpn-app"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/coke770911/RustVPN-app"

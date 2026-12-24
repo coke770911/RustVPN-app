@@ -27,29 +27,46 @@ RustVPN 是一個「只讓指定流量走 VPN」的 VPN 客戶端。連上 VPN �
 
 安裝檔沒有數位簽章，Windows SmartScreen 可能顯示「Windows 已保護您的電腦」。確認檔案來源可信後，按「其他資訊」→「仍要執行」。
 
-### macOS／Linux
+### macOS
 
-沒有安裝檔，Release 頁面提供免安裝的執行檔（`.tar.gz`）。這兩個平台的執行檔**只通過自動編譯與測試，尚未在實機上驗證**，遇到問題可以改依 [README](../README.md) 從原始碼建置。
+macOS 與 Linux 的套件**只通過自動編譯、測試與打包，尚未在實機上驗證**，遇到問題可以改依 [README](../README.md) 從原始碼建置。
 
-| 平台 | 檔案 | 需求 |
+1. 到 Release 頁面下載 `RustVPN-<版本>-macos-universal.zip`（macOS 11 以上，Apple Silicon 與 Intel 通用）。
+2. 解壓縮，把 `RustVPN.app` 拖到「應用程式」資料夾。
+3. 程式沒有經過 Apple 公證，第一次開啟前要先在「終端機」移除下載時加上的隔離標記：
+
+```
+xattr -dr com.apple.quarantine /Applications/RustVPN.app
+```
+
+4. 從「應用程式」或 Launchpad 開啟 RustVPN。
+
+解除安裝：把 `RustVPN.app` 丟到垃圾桶。
+
+### Linux
+
+| 發行版 | 檔案 | 需求 |
 | --- | --- | --- |
-| macOS | `RustVPN-<版本>-macos-universal.tar.gz` | macOS 11 以上，Apple Silicon 與 Intel 通用 |
-| Linux | `RustVPN-<版本>-linux-x86_64.tar.gz` | x86_64、glibc 2.35 以上（例如 Ubuntu 22.04、Debian 12），已安裝 OpenSSL 3、D-Bus 與圖形環境 |
+| Debian／Ubuntu 系列 | `rustvpn_<版本>_amd64.deb` | x86_64，Ubuntu 22.04、Debian 12 以上 |
+| 其他發行版 | `RustVPN-<版本>-linux-x86_64.tar.gz` | x86_64、glibc 2.35 以上，已安裝 OpenSSL 3、D-Bus 與圖形環境 |
 
-解壓縮後在終端機進入該資料夾執行：
-
-```
-./rustvpn-app
-```
-
-macOS 的執行檔沒有經過 Apple 公證，第一次執行前要先移除下載時加上的隔離標記：
+安裝 `.deb`（會一併安裝需要的系統套件），之後從應用程式選單開啟 RustVPN，或在終端機執行 `rustvpn-app`：
 
 ```
-xattr -d com.apple.quarantine rustvpn-app
+sudo apt install ./rustvpn_<版本>_amd64.deb
 ```
+
+解除安裝：
+
+```
+sudo apt remove rustvpn
+```
+
+使用 `.tar.gz` 時，解壓縮後在終端機進入該資料夾執行 `./rustvpn-app`。
+
+「記住密碼」需要系統有密碼管理服務（GNOME Keyring 或 KWallet）。
 
 縮到系統匣與「啟動 WinRM」只有 Windows 版提供。
-
 ## 2. 第一次連線
 
 開啟程式後會看到「連線」頁籤。

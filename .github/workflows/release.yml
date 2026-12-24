@@ -1,5 +1,8 @@
-# 發布：推送版本標籤（v<版本>）時，先在 Linux 與 macOS 建置執行檔，再在 Windows 上測試、打包安裝檔、
-# 產生操作說明書 PDF，最後建立 GitHub Release 並附上三個平台的檔案。
+# 發布：推送版本標籤（v<版本>）時，先在 Linux 打包 .deb 與 .tar.gz、在 macOS 打包 .app，
+# 再在 Windows 上測試、打包安裝檔、產生操作說明書 PDF，最後建立 GitHub Release 並附上三個平台的檔案。
+#
+# 也可以在 Actions 頁面手動執行（workflow_dispatch）：只打包、不建立 Release，
+# 產出的檔案放在該次執行的 Artifacts，用來在發布前檢查打包結果。
 #
 # 用法：先把 Cargo.toml 的版本號改好並推送到 main，再推送對應的標籤，例如
 #   git tag v0.1.5 && git push origin v0.1.5
@@ -8,6 +11,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 # 同一個標籤不同時跑兩次。
 concurrency:
@@ -23,7 +27,7 @@ env:
 
 jobs:
   unix:
-    name: 建置執行檔（${{ matrix.label }}）
+    name: 打包（${{ matrix.label }}）
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -73,15 +77,35 @@ jobs:
             throw '字型下載失敗，中止發布'
           }
 
-      - name: 建置（Linux）
+      # 版本一律取自 Cargo.toml（手動執行時沒有標籤）；標籤是否一致由 Windows 的工作檢查。
+      - name: 讀取版本號
+        id: version
+        run: |
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ -z "$version" ]; then
+            echo '::error::無法從 Cargo.toml 讀取版本號'
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: 建置並打包（Linux：.deb 與 .tar.gz）
         if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           cargo build --release --locked
+          bash scripts/package-deb.sh "$VERSION" target/release/rustvpn-app
+          # 非 Debian 系列的發行版用免安裝的壓縮檔。
           mkdir -p stage
-          cp target/release/rustvpn-app stage/
+          cp target/release/rustvpn-app LICENSE README.md stage/
+          chmod +x stage/rustvpn-app
+          tar -czf "dist/RustVPN-${VERSION}-linux-x86_64.tar.gz" -C stage .
+          ls -l dist
 
-      - name: 建置（macOS 通用執行檔）
+      - name: 建置並打包（macOS：通用的 .app）
         if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin
@@ -91,25 +115,17 @@ jobs:
             target/aarch64-apple-darwin/release/rustvpn-app \
             target/x86_64-apple-darwin/release/rustvpn-app
           lipo -info stage/rustvpn-app
-          # 沒有開發者憑證，只做本機（ad-hoc）簽章：Apple Silicon 不接受完全沒有簽章的執行檔。
-          codesign --force --sign - stage/rustvpn-app
-
-      - name: 封裝
-        env:
-          LABEL: ${{ matrix.label }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          chmod +x stage/rustvpn-app
-          cp LICENSE README.md stage/
-          mkdir -p dist
-          tar -czf "dist/RustVPN-${version}-${LABEL}.tar.gz" -C stage .
+          bash scripts/package-macos.sh "$VERSION" stage/rustvpn-app
           ls -l dist
 
       - name: 上傳給發布工作
         uses: actions/upload-artifact@v4
         with:
           name: rustvpn-${{ matrix.label }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
           retention-days: 3
 
@@ -132,7 +148,8 @@ jobs:
         run: |
           $line = Get-Content Cargo.toml | Where-Object { $_ -match '^version\s*=\s*"(.+)"' } | Select-Object -First 1
           $version = [regex]::Match($line, '"(.+)"').Groups[1].Value
-          if ($env:TAG -ne "v$version") {
+          # 手動執行（不是標籤）時只打包不發布，不需要比對。
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:TAG -ne "v$version") {
             throw "標籤 $($env:TAG) 與 Cargo.toml 的版本 $version 不一致"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
@@ -184,7 +201,7 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/build-user-guide-pdf.ps1
 
-      - name: 取回 Linux 與 macOS 的執行檔
+      - name: 取回 Linux 與 macOS 的套件
         uses: actions/download-artifact@v4
         with:
           pattern: rustvpn-*
@@ -197,12 +214,14 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $setup = "dist/RustVPN-Setup-$($env:VERSION).exe"
+          $deb = "dist/rustvpn_$($env:VERSION)_amd64.deb"
           $linux = "dist/RustVPN-$($env:VERSION)-linux-x86_64.tar.gz"
-          $macos = "dist/RustVPN-$($env:VERSION)-macos-universal.tar.gz"
-          foreach ($file in @($setup, $linux, $macos)) {
+          $macos = "dist/RustVPN-$($env:VERSION)-macos-universal.zip"
+          foreach ($file in @($setup, $deb, $linux, $macos)) {
             if (-not (Test-Path $file)) { throw "找不到要發布的檔案：$file" }
           }
           $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $debHash = (Get-FileHash $deb -Algorithm SHA256).Hash.ToLower()
           $linuxHash = (Get-FileHash $linux -Algorithm SHA256).Hash.ToLower()
           $macosHash = (Get-FileHash $macos -Algorithm SHA256).Hash.ToLower()
           $repo = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)"
@@ -216,21 +235,22 @@ jobs:
 
           ## macOS 與 Linux
 
-          這兩個平台提供的是免安裝的執行檔（``.tar.gz``），**只通過自動編譯與測試，尚未在實機上驗證過介面與連線**。
+          這兩個平台的套件**只通過自動編譯、測試與打包，尚未在實機上驗證過安裝、介面與連線**。
 
-          - macOS 11 以上（Apple Silicon 與 Intel 通用）：``RustVPN-$($env:VERSION)-macos-universal.tar.gz``。
-            執行檔**沒有經過 Apple 公證**，解壓縮後要先執行 ``xattr -d com.apple.quarantine rustvpn-app`` 再啟動。
-          - Linux x86_64（glibc 2.35 以上，例如 Ubuntu 22.04、Debian 12）：``RustVPN-$($env:VERSION)-linux-x86_64.tar.gz``。
-            需要系統已安裝 OpenSSL 3、D-Bus 與圖形環境（X11 或 Wayland）。
-          - 解壓縮後在終端機執行 ``./rustvpn-app``。縮到系統匣與「啟動 WinRM」只有 Windows 版提供。
+          - macOS 11 以上（Apple Silicon 與 Intel 通用）：下載 ``RustVPN-$($env:VERSION)-macos-universal.zip``，解壓縮後把 ``RustVPN.app`` 拖到「應用程式」。
+            程式**沒有經過 Apple 公證**，第一次開啟前要先在終端機執行 ``xattr -dr com.apple.quarantine /Applications/RustVPN.app``。
+          - Debian／Ubuntu（x86_64，Ubuntu 22.04、Debian 12 以上）：下載 ``rustvpn_$($env:VERSION)_amd64.deb``，執行 ``sudo apt install ./rustvpn_$($env:VERSION)_amd64.deb``，之後從應用程式選單開啟 RustVPN。
+          - 其他 Linux 發行版（x86_64，glibc 2.35 以上）：``RustVPN-$($env:VERSION)-linux-x86_64.tar.gz`` 是免安裝的執行檔，解壓縮後執行 ``./rustvpn-app``；需要系統已安裝 OpenSSL 3、D-Bus 與圖形環境。
+          - 縮到系統匣與「啟動 WinRM」只有 Windows 版提供。
 
           ## SHA-256
 
           | 檔案 | SHA-256 |
           | --- | --- |
           | ``RustVPN-Setup-$($env:VERSION).exe`` | ``$hash`` |
+          | ``RustVPN-$($env:VERSION)-macos-universal.zip`` | ``$macosHash`` |
+          | ``rustvpn_$($env:VERSION)_amd64.deb`` | ``$debHash`` |
           | ``RustVPN-$($env:VERSION)-linux-x86_64.tar.gz`` | ``$linuxHash`` |
-          | ``RustVPN-$($env:VERSION)-macos-universal.tar.gz`` | ``$macosHash`` |
 
           所有檔案都由 GitHub Actions 從標籤 ``$($env:GITHUB_REF_NAME)`` 的原始碼自動建置。
 
@@ -239,10 +259,24 @@ jobs:
 
           ## 授權
 
-          程式以 MIT 授權釋出。安裝檔與執行檔內嵌 Noto Sans TC 字型（Google，SIL Open Font License 1.1）。
+          程式以 MIT 授權釋出。安裝檔與各平台套件內嵌 Noto Sans TC 字型（Google，SIL Open Font License 1.1）。
           "@ -replace '(?m)^          ', '' | Set-Content -Encoding utf8 release-notes.md
 
+      # 手動執行時不建立 Release，把 Windows 的產物也放進 Artifacts 供檢查。
+      - name: 保留打包結果（手動執行）
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustvpn-windows
+          path: |
+            dist/*.exe
+            dist/*.pdf
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 3
+
       - name: 建立 Release 並上傳附件
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -251,13 +285,14 @@ jobs:
         run: |
           $setup = "dist/RustVPN-Setup-$($env:VERSION).exe"
           $guide = "dist/RustVPN-UserGuide-$($env:VERSION).pdf"
+          $deb = "dist/rustvpn_$($env:VERSION)_amd64.deb"
           $linux = "dist/RustVPN-$($env:VERSION)-linux-x86_64.tar.gz"
-          $macos = "dist/RustVPN-$($env:VERSION)-macos-universal.tar.gz"
+          $macos = "dist/RustVPN-$($env:VERSION)-macos-universal.zip"
           # Release 已存在（例如手動建立過）時只更新附件，不覆蓋既有的說明。
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $setup $guide $linux $macos --clobber
+            gh release upload $env:TAG $setup $guide $macos $deb $linux --clobber
           } else {
-            gh release create $env:TAG $setup $guide $linux $macos --title "RustVPN $($env:VERSION)" --notes-file release-notes.md --generate-notes
+            gh release create $env:TAG $setup $guide $macos $deb $linux --title "RustVPN $($env:VERSION)" --notes-file release-notes.md --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { throw '發布失敗' }
