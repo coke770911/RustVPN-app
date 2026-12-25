@@ -36,8 +36,8 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/rustvpn-app"
 chmod 755 "$app/Contents/MacOS/rustvpn-app"
 
-# 圖示：先產生 1024 像素的 PNG，再縮成 .icns 需要的各種尺寸。
-python3 "$root/scripts/make-icon.py" 1024 "$work/icon.png"
+# 圖示：把 1024 像素的 PNG（由 scripts/make-icon.py 產生並納入版控）縮成 .icns 需要的各種尺寸。
+cp "$root/assets/icon/rustvpn-1024.png" "$work/icon.png"
 iconset="$work/RustVPN.iconset"
 mkdir -p "$iconset"
 for size in 16 32 128 256 512; do

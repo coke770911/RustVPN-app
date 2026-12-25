@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 把已建置好的 Linux 執行檔包成 Debian／Ubuntu 套件：dist/rustvpn_<版本>_amd64.deb。
 #
-# 用法（在專案根目錄，需要 dpkg-deb、dpkg-shlibdeps 與 python3）：
+# 用法（在專案根目錄，需要 dpkg-deb 與 dpkg-shlibdeps）：
 #   bash scripts/package-deb.sh <版本> <執行檔路徑>
 # 例如：
 #   cargo build --release
@@ -37,7 +37,7 @@ install -Dm755 "$binary" "$pkg/usr/bin/rustvpn-app"
 install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/rustvpn/copyright"
 
 mkdir -p "$pkg/usr/share/icons/hicolor/256x256/apps"
-python3 "$root/scripts/make-icon.py" 256 "$pkg/usr/share/icons/hicolor/256x256/apps/rustvpn.png"
+install -m644 "$root/assets/icon/rustvpn-256.png" "$pkg/usr/share/icons/hicolor/256x256/apps/rustvpn.png"
 
 mkdir -p "$pkg/usr/share/applications"
 cat >"$pkg/usr/share/applications/rustvpn.desktop" <<'DESKTOP'

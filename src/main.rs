@@ -25,23 +25,20 @@ mod vpn_manager;
 
 use eframe::egui;
 
-const ICON_SIZE: u32 = 64;
-
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
+    let mut viewport: egui::ViewportBuilder = egui::ViewportBuilder::default()
+        .with_title("RustVPN 分流客戶端")
+        .with_inner_size([760.0, 640.0])
+        .with_min_inner_size([620.0, 480.0]);
+    if let Some(icon) = platform::tray::window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options: eframe::NativeOptions = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("RustVPN 分流客戶端")
-            .with_icon(egui::IconData {
-                rgba: platform::tray::app_icon_rgba(ICON_SIZE),
-                width: ICON_SIZE,
-                height: ICON_SIZE,
-            })
-            .with_inner_size([760.0, 640.0])
-            .with_min_inner_size([620.0, 480.0]),
+        viewport,
         ..Default::default()
     };
 

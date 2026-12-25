@@ -1,6 +1,8 @@
+<img src="assets/icon/rustvpn.svg" width="96" alt="RustVPN 圖示">
+
 # RustVPN 分流客戶端
 
-目前版本：`0.1.13`
+目前版本：`1.0.0`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -32,15 +34,16 @@ RustVPN-app/
 ├─ .cargo/config.toml        Windows 靜態連結 C 執行階段
 ├─ docs/                     操作說明書、架構文件、規劃文件
 ├─ installer/rustvpn.iss     Inno Setup 安裝檔腳本
-├─ build.rs                  字型偵測（cfg embedded_font）＋ Windows UAC Manifest（預留）
+├─ build.rs                  字型偵測（cfg embedded_font）＋ 內嵌 Windows 執行檔圖示 ＋ UAC Manifest（預留）
 ├─ assets/fonts/             放 Static 版 NotoSansTC-Regular.ttf
+├─ assets/icon/              品牌圖示（.ico、.png、.svg，由 make-icon.py 產生並納入版控）
 ├─ scripts/
 │  ├─ fetch-font.ps1         自動下載字型
 │  ├─ build-installer.ps1    建置 Windows 安裝檔
 │  ├─ build-user-guide-pdf.ps1  操作說明書轉 PDF
 │  ├─ package-macos.sh       打包 macOS 的 RustVPN.app
 │  ├─ package-deb.sh         打包 Debian／Ubuntu 的 .deb
-│  └─ make-icon.py           產生打包用的圖示 PNG
+│  └─ make-icon.py           重新產生 assets/icon/ 的品牌圖示
 └─ src/
    ├─ main.rs                進入點、eframe 視窗設定
    ├─ app.rs                 egui 介面、setup_custom_fonts
@@ -148,7 +151,7 @@ pwsh -File scripts/build-installer.ps1
 
 ### 製作 macOS 的 .app
 
-只能在 macOS 上執行（使用系統內建的 `sips`、`iconutil`、`codesign`、`ditto`，另外需要 `python3`）：
+只能在 macOS 上執行（使用系統內建的 `sips`、`iconutil`、`codesign`、`ditto`）：
 
 ```
 cargo build --release
@@ -160,7 +163,7 @@ bash scripts/package-macos.sh <版本> target/release/rustvpn-app
 
 ### 製作 Linux 的 .deb
 
-只能在 Debian／Ubuntu 系列上執行（需要 `dpkg-dev` 與 `python3`）：
+只能在 Debian／Ubuntu 系列上執行（需要 `dpkg-dev`）：
 
 ```
 cargo build --release
@@ -169,6 +172,27 @@ bash scripts/package-deb.sh <版本> target/release/rustvpn-app
 
 產出 `dist/rustvpn_<版本>_amd64.deb`，內含 `/usr/bin/rustvpn-app`、應用程式選單項目與圖示。
 套件能安裝的最舊系統取決於建置那台電腦的 glibc 版本，發布用的套件在 Ubuntu 22.04 上建置。
+
+### 品牌圖示
+
+圖示是藍色圓角方塊上的白色盾牌，盾牌裡一條線往右上分出去：代表只有指定的流量走 VPN，其餘照原路。
+
+| 用途 | 顏色 |
+| --- | --- |
+| 底色 | `#1F5FD0` |
+| 盾牌 | `#FFFFFF` |
+| 走 VPN 的分流線 | `#12325B` |
+| 原本的路線 | `#9DB8E6` |
+| VPN 端點 | `#F2743A` |
+
+造型定義在 `scripts/make-icon.py`（只用 Python 標準函式庫）。修改後執行下面的指令重新產生 `assets/icon/` 的圖檔，
+並同步修改向量版 `assets/icon/rustvpn.svg`，再一起提交：
+
+```powershell
+python scripts/make-icon.py
+```
+
+32 像素以下的小圖示會自動改用簡化版（線條加粗、省略淺色的原路線），在系統匣才看得清楚。
 
 ### 操作說明書 PDF
 

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="RustVPN">
+  <rect width="64" height="64" rx="14" fill="#1F5FD0"/>
+  <path d="M32 9 L51 16 V31 C51 43 43 51 32 56 C21 51 13 43 13 31 V16 Z" fill="#FFFFFF"/>
+  <path d="M21 37 H43" stroke="#9DB8E6" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+  <path d="M21 37 H27 C34 37 33 25 40 25 H43" stroke="#12325B" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+  <circle cx="43" cy="25" r="4.5" fill="#F2743A"/>
+</svg>

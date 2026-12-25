@@ -251,7 +251,7 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 選單的「中斷連線」透過 `BackendHandle::sender()` 取得的另一個送端直接送 `UiCommand::Disconnect`；
 「結束」則先還原視窗再送 `ViewportCommand::Close`，由 `on_exit` 統一收尾。
 
-其他平台 `Tray::new` 回傳 `None`，最小化維持系統預設行為。程式圖示由 `app_icon_rgba` 以程式產生，視窗與系統匣共用。
+其他平台 `Tray::new` 回傳 `None`，最小化維持系統預設行為。品牌圖示（藍底、白色盾牌、盾牌內的分流線）只在 `scripts/make-icon.py` 定義，產出的圖檔放在 `assets/icon/` 並納入版控：視窗與系統匣以 `include_bytes!` 內嵌 PNG，Windows 執行檔由 `build.rs`（`winresource`）嵌入 `.ico`，安裝檔、macOS 的 `.icns` 與 Linux 的選單圖示也取自同一組圖檔。
 
 ### 3.8 FTP 轉發（`listener/ftp.rs`）
 

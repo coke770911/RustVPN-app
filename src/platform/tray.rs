@@ -5,32 +5,17 @@
 //! 實作注意：視窗隱藏後 eframe 不保證繼續呼叫 `update()`，所以「還原視窗」不能靠
 //! `ViewportCommand`，而是在系統匣的事件處理函式裡直接呼叫 Win32 `ShowWindow`。
 
-/// 產生程式圖示（RGBA）：藍色圓底加白色盾牌，視窗與系統匣共用。
-pub fn app_icon_rgba(size: u32) -> Vec<u8> {
-    let mut pixels: Vec<u8> = Vec::with_capacity((size * size * 4) as usize);
-    let half: f32 = size as f32 / 2.0;
-    for y in 0..size {
-        for x in 0..size {
-            // 正規化到 -1.0 ~ 1.0
-            let dx: f32 = (x as f32 + 0.5 - half) / half;
-            let dy: f32 = (y as f32 + 0.5 - half) / half;
-            let inside_circle: bool = dx * dx + dy * dy <= 1.0;
-            // 盾牌：上半部是矩形，下半部往中心收成尖端。
-            let shield_half_width: f32 = if dy < 0.05 {
-                0.46
-            } else {
-                0.46 * (1.0 - (dy - 0.05) / 0.6)
-            };
-            let inside_shield: bool = (-0.5..=0.65).contains(&dy) && dx.abs() <= shield_half_width;
-            let color: [u8; 4] = match (inside_circle, inside_shield) {
-                (true, true) => [255, 255, 255, 255],
-                (true, false) => [31, 111, 235, 255],
-                (false, _) => [0, 0, 0, 0],
-            };
-            pixels.extend_from_slice(&color);
-        }
-    }
-    pixels
+use eframe::egui::IconData;
+
+/// 視窗圖示（256 像素）。圖檔由 `scripts/make-icon.py` 產生。
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../assets/icon/rustvpn-256.png");
+/// 系統匣圖示（32 像素，線條較粗的簡化版）。
+#[cfg(windows)]
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../assets/icon/rustvpn-32.png");
+
+/// 視窗與工作列用的程式圖示；圖檔無法解碼時回傳 `None`，改用系統預設圖示。
+pub fn window_icon() -> Option<IconData> {
+    eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).ok()
 }
 
 #[cfg(windows)]
@@ -73,8 +58,6 @@ mod windows_impl {
 
     use crate::runtime::UiCommand;
 
-    const ICON_SIZE: u32 = 32;
-
     pub struct Tray {
         /// 圖示在這個值被丟棄時從系統匣移除。
         _icon: TrayIcon,
@@ -100,8 +83,9 @@ mod windows_impl {
             menu.append_items(&[&show, &disconnect, &PredefinedMenuItem::separator(), &quit])
                 .ok()?;
 
-            let icon: Icon =
-                Icon::from_rgba(super::app_icon_rgba(ICON_SIZE), ICON_SIZE, ICON_SIZE).ok()?;
+            let image: egui::IconData =
+                eframe::icon_data::from_png_bytes(super::TRAY_ICON_PNG).ok()?;
+            let icon: Icon = Icon::from_rgba(image.rgba, image.width, image.height).ok()?;
             let tray: TrayIcon = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_menu_on_left_click(false)

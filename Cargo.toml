@@ -1,6 +1,6 @@
 [package]
 name = "rustvpn-app"
-version = "0.1.13"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/coke770911/RustVPN-app"
@@ -54,6 +54,10 @@ libc = "0.2"
 
 [build-dependencies]
 embed-manifest = { version = "1", optional = true }
+
+# 把圖示嵌入 Windows 執行檔（只在 Windows 主機上建置時使用）
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = 3
