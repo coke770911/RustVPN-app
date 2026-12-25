@@ -38,6 +38,9 @@ UninstallDisplayName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
 ; Close a running instance before replacing the executable.
 CloseApplications=yes
+; Do not reuse the task selection of an earlier install: versions up to 0.1.12
+; left the desktop shortcut unchecked by default, and upgrades would keep it off.
+UsePreviousTasks=no
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -46,7 +49,7 @@ Name: "zhtw"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
 #endif
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion

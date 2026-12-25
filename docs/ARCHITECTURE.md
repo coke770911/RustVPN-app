@@ -226,7 +226,7 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 
 - `config.json` 位於系統設定目錄下的 `RustVPN/`（Windows 為 `%APPDATA%\RustVPN\`）。
 - 所有結構都有 `#[serde(default)]`，新增欄位不會讓舊設定檔讀取失敗。
-- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM；版本 4：補上 FTP；版本 5：補上 SQL Server 與 PostgreSQL）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
+- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM；版本 4：補上 FTP；版本 5：補上 SQL Server 與 PostgreSQL；版本 6：補上 MySQL）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
 - 規則表格只提供啟用、編輯、刪除與流量顯示；程式不啟動任何外部用戶端（遠端桌面、SSH、瀏覽器），由使用者自行連到本地監聽位址。
 - 規則以 `type` 欄位區分種類（`port_forward`／`socks5_proxy`／`process_rule`）。
 - `vpn_dns` 欄位已預留，尚未使用。

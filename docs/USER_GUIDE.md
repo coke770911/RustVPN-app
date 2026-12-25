@@ -23,7 +23,8 @@ RustVPN 是一個「只讓指定流量走 VPN」的 VPN 客戶端。連上 VPN �
 
 1. 執行 `RustVPN-Setup-<版本>.exe`。
 2. 安裝模式選「只為我安裝」即可，不需要系統管理員權限。
-3. 安裝完成後從開始功能表啟動「RustVPN」。
+3. 「建立桌面圖示」預設已勾選，不想要桌面捷徑可以取消。
+4. 安裝完成後從桌面捷徑或開始功能表啟動「RustVPN」。
 
 安裝檔沒有數位簽章，Windows SmartScreen 可能顯示「Windows 已保護您的電腦」。確認檔案來源可信後，按「其他資訊」→「仍要執行」。
 
@@ -140,7 +141,7 @@ sudo apt remove rustvpn
 | `socks5_proxy` | 在本機開一個 SOCKS5 代理，任何設定了這個代理的程式都會走 VPN |
 | `process_rule` | 依程式名稱自動分流。**目前只能儲存設定，尚未生效** |
 
-程式預設附十筆規則。範例規則的目標主機 `192.0.2.10` 只是佔位用，請按「編輯」改成你要連的主機：
+程式預設附十一筆規則。範例規則的目標主機 `192.0.2.10` 只是佔位用，請按「編輯」改成你要連的主機：
 
 | 名稱 | 本地監聽 | 目標埠 | 用什麼工具連 |
 | --- | --- | --- | --- |
@@ -153,12 +154,13 @@ sudo apt remove rustvpn
 | FTP 範例 | `127.0.0.1:10021` | 21 | FTP 工具 |
 | SQL Server 範例 | `127.0.0.1:11433` | 1433 | SSMS 等資料庫工具 |
 | PostgreSQL 範例 | `127.0.0.1:15432` | 5432 | `psql`、pgAdmin 等資料庫工具 |
+| MySQL 範例 | `127.0.0.1:13306` | 3306 | `mysql`、MySQL Workbench 等資料庫工具 |
 | 本地 SOCKS5 | `127.0.0.1:1080` | 由用戶端指定 | 設定了代理的程式 |
 
 RustVPN 只負責把本地連接埠接到 VPN 內的主機，**不會替你開啟遠端桌面、終端機或瀏覽器**。
 規則啟用後，請自己用平常習慣的工具連到「本地監聽」那個位址。
 
-從舊版升級時，程式會自動補上你還沒有的 SSH、HTTP、HTTPS、WinRM、FTP、SQL Server、PostgreSQL 範例，目標主機沿用你第一筆轉發規則的主機。不需要的規則可以取消勾選或刪除。
+從舊版升級時，程式會自動補上你還沒有的 SSH、HTTP、HTTPS、WinRM、FTP、SQL Server、PostgreSQL、MySQL 範例，目標主機沿用你第一筆轉發規則的主機。不需要的規則可以取消勾選或刪除。
 
 ### 新增或修改規則
 
@@ -266,7 +268,7 @@ FTP 傳檔案和列目錄時會另開一條「資料連線」。RustVPN 會自�
 
 未加密的 FTP 會以明文傳送帳號密碼。經過 VPN 的這一段有加密，但 VPN 閘道到 FTP 伺服器之間沒有。
 
-### 資料庫：SQL Server 與 PostgreSQL
+### 資料庫：SQL Server、PostgreSQL 與 MySQL
 
 資料庫自己的加密（TLS）是在同一條連線裡進行的，不會另外用到 443，所以各轉發一個埠就夠了。
 
@@ -287,6 +289,16 @@ psql -h 127.0.0.1 -p 15432 -U your.account 資料庫名稱
 
 - 連線設定使用 `sslmode=verify-full` 時，會因為主機名稱是 `127.0.0.1` 而驗證失敗；
   請改用 `sslmode=require`，或用 `verify-ca` 只驗證憑證的簽發者。
+
+**MySQL／MariaDB**（「MySQL 範例」，目標埠 3306）
+
+```
+mysql -h 127.0.0.1 -P 13306 -u your.account -p
+```
+
+- 主機一定要寫 `127.0.0.1`。寫成 `localhost` 時，macOS 與 Linux 的 `mysql` 會改走本機的 socket 檔，不會經過轉發。
+- 連線設定使用 `--ssl-mode=VERIFY_IDENTITY` 時，會因為主機名稱是 `127.0.0.1` 而驗證失敗；
+  請改用 `REQUIRED`，或用 `VERIFY_CA` 只驗證憑證的簽發者。
 
 ### HTTP／HTTPS：開啟 VPN 內的網站
 
