@@ -2,7 +2,7 @@
 
 # RustVPN 分流客戶端
 
-目前版本：`1.0.0`
+目前版本：`1.0.1`
 
 以 **Rust + eframe / egui** 開發的跨平台（Windows / macOS / Linux）桌面 VPN 客戶端，操作體驗類似 FortiClient，
 核心特色是 **Application-Level Split Tunneling（應用程式層級分離通道）**：
@@ -67,6 +67,7 @@ RustVPN-app/
    └─ platform/
       ├─ mod.rs              隱藏主控台視窗的 Command（CREATE_NO_WINDOW）
       ├─ privilege.rs        Administrator / root 權限判斷
+      ├─ single_instance.rs  單一執行個體（Windows：重複啟動時喚回原本的視窗）
       └─ tray.rs             系統匣圖示（Windows：最小化時縮到系統匣）
 ```
 
@@ -201,6 +202,7 @@ pwsh -File scripts/build-user-guide-pdf.ps1
 ```
 
 把 `docs/USER_GUIDE.md` 轉成 `dist/RustVPN-UserGuide-<版本>.pdf`。需要 PowerShell 7 與 Microsoft Edge 或 Google Chrome（用無頭模式列印）。
+第一頁標題上方會放品牌圖示（`assets/icon/rustvpn.svg`）。
 有放字型檔時會內嵌進 PDF。粗體字要用真正的 Noto Sans TC Bold，請先執行 `pwsh -File scripts/fetch-font.ps1 -Bold`
 （下載 `assets/fonts/NotoSansTC-Bold.ttf`，只給 PDF 使用，不會內嵌進程式）；沒有這個檔案時粗體由一般字重加粗模擬。
 發布時由 GitHub Actions 自動產生並附在 Release 上，平常不需要手動執行。
@@ -266,6 +268,7 @@ cargo build --release --features uac-manifest
   偵測不到時填網卡名稱的一部分或 IP 前綴（例如 `198.51.100.`）。
 - **記住密碼**：存入 Windows Credential Manager / macOS Keychain / Linux Secret Service，**不會寫入 `config.json`**。
 - **最小化縮到系統匣**（Windows）：按最小化後視窗收到系統匣，VPN 在背景繼續運作；左鍵點圖示還原，右鍵選單可中斷連線或結束。
+- **單一執行個體**（Windows）：程式已經開著時再點捷徑，只會把原本的視窗叫回前景，不會多開一份。
 - 視窗關閉或按「中斷連線」時，會終止底層 VPN 子程序並釋放所有監聽中的 Socket。
 - 背景每 5 秒檢查一次連線，VPN 網卡消失或通道中斷就自動停止所有轉發。內建後端每 5 秒送一次保活封包，30 秒沒有回應視為斷線。
 - **斷線自動重連**：連線中斷後依序等待 3、10、30、60 秒重試，最多 4 次。帳密被拒、IP 被封鎖這類失敗不重試（避免反覆送出錯誤帳密）。
@@ -290,19 +293,19 @@ cargo build --release --features uac-manifest
 
 | 名稱 | 本地監聽 | 目標埠 |
 | --- | --- | --- |
-| RDP 範例 | `127.0.0.1:13389` | 3389 |
-| SSH 範例 | `127.0.0.1:10022` | 22 |
-| HTTP 範例 | `127.0.0.1:18080` | 80 |
-| HTTPS 範例 | `127.0.0.1:18443` | 443 |
-| WinRM 範例 | `127.0.0.1:15985` | 5985 |
-| WinRM HTTPS 範例 | `127.0.0.1:15986` | 5986 |
-| FTP 範例 | `127.0.0.1:10021` | 21 |
-| SQL Server 範例 | `127.0.0.1:11433` | 1433 |
-| PostgreSQL 範例 | `127.0.0.1:15432` | 5432 |
-| MySQL 範例 | `127.0.0.1:13306` | 3306 |
+| RDP | `127.0.0.1:13389` | 3389 |
+| SSH | `127.0.0.1:10022` | 22 |
+| HTTP | `127.0.0.1:18080` | 80 |
+| HTTPS | `127.0.0.1:18443` | 443 |
+| WinRM | `127.0.0.1:15985` | 5985 |
+| WinRM HTTPS | `127.0.0.1:15986` | 5986 |
+| FTP | `127.0.0.1:10021` | 21 |
+| SQL Server | `127.0.0.1:11433` | 1433 |
+| PostgreSQL | `127.0.0.1:15432` | 5432 |
+| MySQL | `127.0.0.1:13306` | 3306 |
 | 本地 SOCKS5 | `127.0.0.1:1080` | 由用戶端指定 |
 
-從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM／FTP／SQL Server／PostgreSQL／MySQL 範例會自動補上，目標主機沿用你第一筆轉發規則的主機。
+從舊版升級時，缺少的 SSH／HTTP／HTTPS／WinRM／FTP／SQL Server／PostgreSQL／MySQL 規則會自動補上，目標主機沿用你第一筆轉發規則的主機；舊版預設名稱結尾的「範例」（例如「RDP 範例」）也會自動拿掉，你自己取的名稱不會被改。
 
 RDP 要走 VPN，必須連規則的本地監聽位址（例如 `127.0.0.1:13389`），不是直接連目標主機。
 
@@ -334,10 +337,10 @@ curl.exe --socks5 127.0.0.1:1080 https://api.ipify.org
     "interface_hint": ""
   },
   "rules": [
-    { "id": 1, "name": "RDP 範例", "enabled": true, "type": "port_forward",
+    { "id": 1, "name": "RDP", "enabled": true, "type": "port_forward",
       "listen_host": "127.0.0.1", "listen_port": 13389,
       "target_host": "192.0.2.10", "target_port": 3389 },
-    { "id": 2, "name": "SSH 範例", "enabled": true, "type": "port_forward",
+    { "id": 2, "name": "SSH", "enabled": true, "type": "port_forward",
       "listen_host": "127.0.0.1", "listen_port": 10022,
       "target_host": "192.0.2.10", "target_port": 22 },
     { "id": 8, "name": "本地 SOCKS5", "enabled": true, "type": "socks5_proxy",

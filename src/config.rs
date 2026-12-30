@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::listener::ftp::FTP_PORT;
 
 /// 設定檔格式版本，未來欄位有破壞性變更時遞增。
-pub const CONFIG_VERSION: u32 = 6;
+pub const CONFIG_VERSION: u32 = 7;
 /// 預設範例規則使用的服務埠。
 const SSH_PORT: u16 = 22;
 const HTTP_PORT: u16 = 80;
@@ -23,6 +23,12 @@ const POSTGRESQL_PORT: u16 = 5432;
 const MYSQL_PORT: u16 = 3306;
 /// 範例規則的目標主機（保留給文件使用的位址，使用者要改成自己的主機）。
 const EXAMPLE_TARGET: &str = "192.0.2.10";
+/// 預設 RDP 規則的名稱。
+const RDP_RULE_NAME: &str = "RDP";
+/// 版本 6 以前預設規則名稱的結尾（例如「RDP 範例」），版本 7 起拿掉。
+const LEGACY_NAME_SUFFIX: &str = " 範例";
+/// 從這個設定檔版本開始，預設規則名稱不再帶「範例」。
+const PLAIN_NAME_SINCE: u32 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,15 +43,15 @@ pub struct AppConfig {
 /// 預設附帶的服務範例：（規則名稱、目標埠、建議的本地監聽埠、從哪個設定檔版本開始附帶）。
 /// 本地埠避開瀏覽器封鎖的埠（例如 10080）。
 const SERVICE_EXAMPLES: [(&str, u16, u16, u32); 9] = [
-    ("SSH 範例", SSH_PORT, 10022, 2),
-    ("HTTP 範例", HTTP_PORT, 18080, 2),
-    ("HTTPS 範例", HTTPS_PORT, 18443, 2),
-    ("WinRM 範例", WINRM_HTTP_PORT, 15985, 3),
-    ("WinRM HTTPS 範例", WINRM_HTTPS_PORT, 15986, 3),
-    ("FTP 範例", FTP_PORT, 10021, 4),
-    ("SQL Server 範例", SQL_SERVER_PORT, 11433, 5),
-    ("PostgreSQL 範例", POSTGRESQL_PORT, 15432, 5),
-    ("MySQL 範例", MYSQL_PORT, 13306, 6),
+    ("SSH", SSH_PORT, 10022, 2),
+    ("HTTP", HTTP_PORT, 18080, 2),
+    ("HTTPS", HTTPS_PORT, 18443, 2),
+    ("WinRM", WINRM_HTTP_PORT, 15985, 3),
+    ("WinRM HTTPS", WINRM_HTTPS_PORT, 15986, 3),
+    ("FTP", FTP_PORT, 10021, 4),
+    ("SQL Server", SQL_SERVER_PORT, 11433, 5),
+    ("PostgreSQL", POSTGRESQL_PORT, 15432, 5),
+    ("MySQL", MYSQL_PORT, 13306, 6),
 ];
 
 /// 範例轉發規則：本機 `listen_port` → 經 VPN → `target_host:target_port`。
@@ -76,7 +82,7 @@ impl Default for AppConfig {
             profile: VpnProfile::default(),
             rules: {
                 let mut rules: Vec<Rule> =
-                    vec![example_rule(1, "RDP 範例", 13389, EXAMPLE_TARGET, 3389)];
+                    vec![example_rule(1, RDP_RULE_NAME, 13389, EXAMPLE_TARGET, 3389)];
                 for (name, target_port, listen_port, _) in SERVICE_EXAMPLES {
                     let id: u64 = rules.len() as u64 + 1;
                     rules.push(example_rule(
@@ -317,7 +323,20 @@ impl AppConfig {
     /// 補上舊版之後才加入的範例規則（版本 2：SSH、HTTP、HTTPS；版本 3：WinRM；版本 4：FTP；版本 5：SQL Server、PostgreSQL；版本 6：MySQL）。
     /// 已經有相同目標埠的轉發規則就不補；目標主機沿用第一條 port forward 規則的主機，
     /// 讓既有使用者不必重填。每個範例只在跨過它的版本時補一次，之後刪掉不會再長回來。
+    ///
+    /// 版本 7：預設規則名稱拿掉結尾的「範例」（「RDP 範例」→「RDP」）。
+    /// 只改名稱與舊版預設值完全相同的規則，使用者自己取的名稱不動。
     fn migrate(&mut self) {
+        if self.version < PLAIN_NAME_SINCE {
+            for rule in &mut self.rules {
+                let renamed: Option<&str> = std::iter::once(RDP_RULE_NAME)
+                    .chain(SERVICE_EXAMPLES.iter().map(|example| example.0))
+                    .find(|name| rule.name.strip_suffix(LEGACY_NAME_SUFFIX) == Some(*name));
+                if let Some(name) = renamed {
+                    rule.name = name.to_owned();
+                }
+            }
+        }
         if self.version < CONFIG_VERSION {
             let mut target_ports: Vec<u16> = Vec::new();
             let mut first_target: Option<String> = None;
@@ -501,6 +520,35 @@ mod tests {
         let text: String = serde_json::to_string(&config).expect("序列化");
         assert!(!text.contains("ssh_user"));
         assert!(!text.contains("login_user"));
+    }
+
+    #[test]
+    fn migration_removes_example_suffix_from_default_names_only() {
+        let old: &str = r#"{"version":6,"profile":{},"rules":[
+            {"id":1,"name":"RDP 範例","enabled":true,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":13389,"target_host":"198.51.100.7","target_port":3389},
+            {"id":2,"name":"SQL Server 範例","enabled":false,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":11433,"target_host":"198.51.100.7","target_port":1433},
+            {"id":3,"name":"我的範例","enabled":true,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":18080,"target_host":"198.51.100.7","target_port":80},
+            {"id":4,"name":"測試機 範例","enabled":true,"type":"port_forward",
+             "listen_host":"127.0.0.1","listen_port":10022,"target_host":"198.51.100.7","target_port":22}
+        ]}"#;
+        let mut config: AppConfig = serde_json::from_str(old).expect("版本 6 設定檔應可解析");
+        config.migrate();
+        assert_eq!(config.version, CONFIG_VERSION);
+        let names: Vec<&str> = config.rules.iter().map(|rule| rule.name.as_str()).collect();
+        // 只有名稱與舊版預設值完全相同的才改；其餘欄位（例如停用狀態）不動，也不會多補規則。
+        assert_eq!(names, ["RDP", "SQL Server", "我的範例", "測試機 範例"]);
+        assert!(!config.rules[1].enabled);
+    }
+
+    #[test]
+    fn default_rule_names_have_no_example_suffix() {
+        let config: AppConfig = AppConfig::default();
+        assert!(config.rules.iter().all(|rule| !rule.name.contains("範例")));
+        assert_eq!(config.rules[0].name, "RDP");
+        assert_eq!(config.rules[7].name, "SQL Server");
     }
 
     #[test]

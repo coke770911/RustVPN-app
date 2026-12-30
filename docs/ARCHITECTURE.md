@@ -226,7 +226,7 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 
 - `config.json` 位於系統設定目錄下的 `RustVPN/`（Windows 為 `%APPDATA%\RustVPN\`）。
 - 所有結構都有 `#[serde(default)]`，新增欄位不會讓舊設定檔讀取失敗。
-- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM；版本 4：補上 FTP；版本 5：補上 SQL Server 與 PostgreSQL；版本 6：補上 MySQL）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
+- 設定檔有 `version` 欄位；`AppConfig::migrate()` 在載入時把舊版升級（版本 2：補上缺少的 SSH／HTTP／HTTPS 範例規則；版本 3：補上 WinRM；版本 4：補上 FTP；版本 5：補上 SQL Server 與 PostgreSQL；版本 6：補上 MySQL；版本 7：把預設規則名稱結尾的「範例」拿掉，只改名稱與舊版預設值完全相同的規則）。每個範例只在跨過它的版本時補一次，使用者刪掉後不會再長回來。
 - 規則表格只提供啟用、編輯、刪除與流量顯示；程式不啟動任何外部用戶端（遠端桌面、SSH、瀏覽器），由使用者自行連到本地監聽位址。
 - 規則以 `type` 欄位區分種類（`port_forward`／`socks5_proxy`／`process_rule`）。
 - `vpn_dns` 欄位已預留，尚未使用。
@@ -252,6 +252,15 @@ Echo-Request 的 Identifier 與送出時間會被記下，收到對應的 Echo-R
 「結束」則先還原視窗再送 `ViewportCommand::Close`，由 `on_exit` 統一收尾。
 
 其他平台 `Tray::new` 回傳 `None`，最小化維持系統預設行為。品牌圖示（藍底、白色盾牌、盾牌內的分流線）只在 `scripts/make-icon.py` 定義，產出的圖檔放在 `assets/icon/` 並納入版控：視窗與系統匣以 `include_bytes!` 內嵌 PNG，Windows 執行檔由 `build.rs`（`winresource`）嵌入 `.ico`，安裝檔、macOS 的 `.icns` 與 Linux 的選單圖示也取自同一組圖檔。
+
+#### 單一執行個體（`platform/single_instance.rs`，僅 Windows）
+
+`main()` 在建立視窗之前先呼叫 `single_instance::acquire()`，以 `CreateMutexW` 建立具名 Mutex（`Local\` 命名空間，同一個登入工作階段內互斥）。
+Mutex 已存在表示另一份正在執行（包含縮在系統匣）：這時用 `FindWindowW` 以視窗標題找出原本的主視窗，
+呼叫 `ShowWindow(SW_RESTORE)` 與 `SetForegroundWindow` 把它叫回前景，新的一份直接結束，不建立視窗也不啟動背景執行緒。
+視窗標題是 `main.rs` 的 `WINDOW_TITLE` 常數，建立視窗與尋找視窗共用同一個值。
+原本那一份可能還在啟動中，所以找不到視窗時會重試（最多約 2 秒）。
+macOS 的 `.app` 由系統保證只開一份；Linux 尚未處理，`acquire()` 一律回傳 `true`。
 
 ### 3.8 FTP 轉發（`listener/ftp.rs`）
 

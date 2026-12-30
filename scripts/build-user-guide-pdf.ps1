@@ -6,6 +6,8 @@
 # 沒有時改用系統的中文字型。另有 assets/fonts/NotoSansTC-Bold.ttf 時粗體字用真正的粗體字重
 # （scripts/fetch-font.ps1 -Bold 會下載），沒有時由一般字重加粗模擬。
 #
+# 第一頁標題上方會放品牌圖示 assets/icon/rustvpn.svg。
+#
 # 檔名使用英數字：GitHub Release 的附件檔名不支援中文。
 $ErrorActionPreference = 'Stop'
 
@@ -68,6 +70,16 @@ if (Test-Path $fontPath) {
     Write-Warning '未找到 assets/fonts/NotoSansTC-Regular.ttf，PDF 改用系統的中文字型。'
 }
 
+# 品牌圖示放在第一頁標題上方；用向量版，放大列印也不會模糊。
+$iconPath = Join-Path $root 'assets/icon/rustvpn.svg'
+$iconTag = ''
+if (Test-Path $iconPath) {
+    $iconUri = ([System.Uri](Resolve-Path $iconPath).Path).AbsoluteUri
+    $iconTag = "<img class=`"brand-icon`" src=`"$iconUri`" alt=`"RustVPN 圖示`">"
+} else {
+    Write-Warning '未找到 assets/icon/rustvpn.svg，PDF 不會有品牌圖示。'
+}
+
 $html = @"
 <!DOCTYPE html>
 <html lang="zh-Hant">
@@ -92,11 +104,16 @@ pre { background: #f6f8fa; padding: 10px 12px; border-radius: 4px; white-space: 
       word-break: break-all; break-inside: avoid; }
 pre code { background: none; padding: 0; }
 a { color: #0969da; text-decoration: none; }
-.version { color: #57606a; font-size: 9.5pt; }
+.brand { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.brand-icon { width: 18mm; height: 18mm; }
+.version { color: #57606a; font-size: 9.5pt; margin: 0; }
 </style>
 </head>
 <body>
+<div class="brand">
+$iconTag
 <p class="version">版本 $version</p>
+</div>
 $body
 </body>
 </html>

@@ -25,13 +25,21 @@ mod vpn_manager;
 
 use eframe::egui;
 
+/// 主視窗標題。單一執行個體檢查靠這個標題找出已經在執行的視窗，兩邊必須一致。
+const WINDOW_TITLE: &str = "RustVPN 分流客戶端";
+
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
         .init();
 
+    // 已經有一份在執行：原本的視窗已被叫回前景，這一份直接結束。
+    if !platform::single_instance::acquire(WINDOW_TITLE) {
+        return Ok(());
+    }
+
     let mut viewport: egui::ViewportBuilder = egui::ViewportBuilder::default()
-        .with_title("RustVPN 分流客戶端")
+        .with_title(WINDOW_TITLE)
         .with_inner_size([760.0, 640.0])
         .with_min_inner_size([620.0, 480.0]);
     if let Some(icon) = platform::tray::window_icon() {

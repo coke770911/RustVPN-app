@@ -1,6 +1,7 @@
-//! 平台相依的功能：外部程式啟動、權限檢查、系統匣。
+//! 平台相依的功能：外部程式啟動、權限檢查、單一執行個體、系統匣。
 
 pub mod privilege;
+pub mod single_instance;
 pub mod tray;
 
 /// Windows `CREATE_NO_WINDOW`：搭配 `#![windows_subsystem = "windows"]` 時，
